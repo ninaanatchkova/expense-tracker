@@ -1,7 +1,15 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import { getExpenseStorage } from '@/storage'
-import type { Expense, ExpenseChanges, NewExpense } from '@/storage'
+import { buildPriceHistory, getExpenseStorage, productKey } from '@/storage'
+import type {
+  Expense,
+  ExpenseChanges,
+  NewExpense,
+  PriceBasis,
+  PriceRecord,
+  ProductLine,
+  ProductPrices,
+} from '@/storage'
 import { isValidQuantity } from '@/utils/quantity'
 
 function assertValid(fields: ExpenseChanges): void {
@@ -98,6 +106,8 @@ function distinctByUsage(values: string[]): string[] {
 export const useExpensesStore = defineStore('expenses', () => {
   const expenses = ref<Expense[]>([])
   const loaded = ref(false)
+  /** Product price histories by key, mirrored from storage. */
+  const priceHistories = ref(new Map<string, ProductPrices>())
   const error = ref<Error | null>(null)
 
   /** Total per currency, in minor units. */
@@ -118,6 +128,28 @@ export const useExpensesStore = defineStore('expenses', () => {
     distinctByUsage(expenses.value.flatMap((e) => e.products.map((p) => p.name))),
   )
 
+  /**
+   * The most recent purchase of a product (by name, case-insensitive) in the
+   * given currency, preferring one from the given shop.
+   */
+  function lastPurchase(
+    name: string,
+    { currency, shop = '' }: { currency: string; shop?: string },
+  ): ProductLine | undefined {
+    const productKey = name.trim().toLocaleLowerCase()
+    const shopKey = shop.trim().toLocaleLowerCase()
+    if (!productKey) return undefined
+    let fallback: ProductLine | undefined
+    for (const expense of expenses.value) {
+      if (expense.currency !== currency) continue
+      const product = expense.products.find((p) => p.name.toLocaleLowerCase() === productKey)
+      if (!product) continue
+      if (!shopKey || expense.shop.toLocaleLowerCase() === shopKey) return product
+      fallback ??= product
+    }
+    return fallback
+  }
+
   async function run<T>(action: () => Promise<T>): Promise<T> {
     try {
       error.value = null
@@ -135,8 +167,57 @@ export const useExpensesStore = defineStore('expenses', () => {
   function load(): Promise<void> {
     return run(async () => {
       await reload()
+      const histories = await getExpenseStorage().listPrices()
+      priceHistories.value = new Map(histories.map((h) => [h.key, h]))
       loaded.value = true
     })
+  }
+
+  /**
+   * Rebuild the price histories of the products in the given versions of an
+   * expense from all current expenses, so edits and deletions are reflected.
+   * Call after reload().
+   */
+  async function syncPrices(...versions: Expense[]): Promise<void> {
+    const storage = getExpenseStorage()
+    const keys = new Set(versions.flatMap((e) => e.products.map((p) => productKey(p.name))))
+    for (const key of keys) {
+      if (!key) continue
+      const history = buildPriceHistory(expenses.value, key)
+      if (history) await storage.putPrices(history)
+      else await storage.removePrices(key)
+      const next = new Map(priceHistories.value)
+      if (history) next.set(key, history)
+      else next.delete(key)
+      priceHistories.value = next
+    }
+  }
+
+  /**
+   * The current price of a product for a currency and basis: the latest at
+   * the given shop, or else the most recently paid one at any shop.
+   */
+  function latestPrice(
+    name: string,
+    { currency, basis, shop = '' }: { currency: string; basis: PriceBasis; shop?: string },
+  ): PriceRecord | undefined {
+    const history = priceHistories.value.get(productKey(name))
+    if (!history) return undefined
+    const shopKey = shop.trim().toLocaleLowerCase()
+    let latest: PriceRecord | undefined
+    let atShop: PriceRecord | undefined
+    // Records are oldest first, so later ones win ties and are the current price.
+    for (const record of history.prices) {
+      if (record.currency !== currency || record.basis !== basis) continue
+      if (!latest || record.date >= latest.date) latest = record
+      if (shopKey && record.shop.toLocaleLowerCase() === shopKey) atShop = record
+    }
+    return atShop ?? latest
+  }
+
+  /** A product's price history, oldest first; undefined if never bought. */
+  function priceHistory(name: string): Promise<ProductPrices | undefined> {
+    return run(() => getExpenseStorage().getPrices(productKey(name)))
   }
 
   function add(input: NewExpense): Promise<Expense> {
@@ -157,6 +238,7 @@ export const useExpensesStore = defineStore('expenses', () => {
       }
       await getExpenseStorage().put(expense)
       await reload()
+      await syncPrices(expense)
       return expense
     })
   }
@@ -170,14 +252,18 @@ export const useExpensesStore = defineStore('expenses', () => {
       const updated: Expense = { ...clean({ ...existing, ...changes }), updatedAt: Date.now() }
       await storage.put(updated)
       await reload()
+      await syncPrices(existing, updated)
       return updated
     })
   }
 
   function remove(id: string): Promise<void> {
     return run(async () => {
-      await getExpenseStorage().remove(id)
+      const storage = getExpenseStorage()
+      const existing = await storage.get(id)
+      await storage.remove(id)
       await reload()
+      if (existing) await syncPrices(existing)
     })
   }
 
@@ -195,6 +281,7 @@ export const useExpensesStore = defineStore('expenses', () => {
           : { ...existing, deletedAt: null, updatedAt: Date.now() }
       if (restored !== existing) await storage.put(restored)
       await reload()
+      await syncPrices(restored)
       return restored
     })
   }
@@ -207,6 +294,9 @@ export const useExpensesStore = defineStore('expenses', () => {
     shops,
     categories,
     products,
+    lastPurchase,
+    latestPrice,
+    priceHistory,
     load,
     add,
     update,

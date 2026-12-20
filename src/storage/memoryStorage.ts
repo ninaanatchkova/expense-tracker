@@ -1,4 +1,5 @@
-import type { Expense, ExpenseStorage, ListOptions } from './types'
+import type { Expense, ExpenseStorage, ListOptions, ProductPrices } from './types'
+import { buildAllPriceHistories } from './priceHistory'
 import { sortByDateDesc } from './sort'
 
 /**
@@ -7,6 +8,9 @@ import { sortByDateDesc } from './sort'
  */
 export function createMemoryStorage(initial: Expense[] = []): ExpenseStorage {
   const records = new Map(initial.map((e) => [e.id, structuredClone(e)]))
+  const prices = new Map<string, ProductPrices>(
+    buildAllPriceHistories(initial).map((p) => [p.key, p]),
+  )
 
   return {
     async list(options: ListOptions = {}) {
@@ -32,6 +36,25 @@ export function createMemoryStorage(initial: Expense[] = []): ExpenseStorage {
 
     async changedSince(since) {
       return [...records.values()].filter((e) => e.updatedAt > since).map((e) => structuredClone(e))
+    },
+
+    async listPrices() {
+      return [...prices.values()]
+        .sort((a, b) => a.key.localeCompare(b.key))
+        .map((p) => structuredClone(p))
+    },
+
+    async getPrices(key) {
+      const found = prices.get(key)
+      return found && structuredClone(found)
+    },
+
+    async putPrices(history) {
+      prices.set(history.key, structuredClone(history))
+    },
+
+    async removePrices(key) {
+      prices.delete(key)
     },
   }
 }

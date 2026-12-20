@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref, useId } from 'vue'
+import { computed, nextTick, reactive, ref, useId, watchEffect } from 'vue'
 import AmountInput from './AmountInput.vue'
 import AutocompleteInput from './AutocompleteInput.vue'
 import MaterialIcon from './MaterialIcon.vue'
@@ -7,10 +7,11 @@ import QuantityInput from './QuantityInput.vue'
 import TagInput from './TagInput.vue'
 import TimestampField from './TimestampField.vue'
 import { useExpensesStore } from '@/stores/expenses'
+import { PRICE_BASIS, unitPriceOf } from '@/storage'
 import type { CategoryAmount, Expense, ProductLine, QuantityUnit } from '@/storage'
 import { amountToInput, DEFAULT_CURRENCY, formatAmount, parseAmount } from '@/utils/money'
 import { splitLocalDateTime, toLocalDateTime } from '@/utils/datetime'
-import { formatUnitPrice, priceFields, priceInput } from '@/utils/products'
+import { formatUnitPrice, priceFields, priceFromRecord, priceInput } from '@/utils/products'
 import { DEFAULT_QUANTITY_UNIT, formatQuantity, parseQuantity } from '@/utils/quantity'
 
 /**
@@ -45,6 +46,13 @@ interface ProductRow {
   unit: QuantityUnit
   /** One of `categories`, or '' for none. */
   category: string
+  /** The price is filled in from past purchases until the user types one. */
+  autoPrice: boolean
+  /** Quantity/unit and category hold values prefilled from a past purchase. */
+  autoQuantity: boolean
+  autoCategory: boolean
+  /** The (lowercased) product name the current prefills were made for. */
+  prefilledFor: string
 }
 
 const key = (category: string) => category.toLocaleLowerCase()
@@ -84,10 +92,81 @@ const productRow = (product?: ProductLine): ProductRow => ({
   quantityText: product?.quantity ? String(product.quantity.value) : '',
   unit: product?.quantity?.unit ?? DEFAULT_QUANTITY_UNIT,
   category: product?.category ?? '',
+  autoPrice: !product,
+  autoQuantity: false,
+  autoCategory: false,
+  prefilledFor: key(product?.name.trim() ?? ''),
 })
+
+/**
+ * The price to prefill for a row, from the product's price history. When the
+ * last purchase was the same quantity at that price, its exact amount is used,
+ * avoiding a cent of drift from the rounded price per kg / litre.
+ */
+function suggestedPrice(row: ProductRow, last: ProductLine | undefined): number | null {
+  const record = store.latestPrice(row.name, {
+    currency,
+    shop: shop.value,
+    basis: PRICE_BASIS[row.unit],
+  })
+  if (!record) return null
+  const value = parseQuantity(row.quantityText, row.unit)
+  if (
+    row.unit !== 'pcs' &&
+    last?.quantity?.unit === row.unit &&
+    last.quantity.value === value &&
+    unitPriceOf(last).amount === record.amount
+  ) {
+    return last.amount
+  }
+  return priceFromRecord(record, row.unit, value)
+}
+
+/**
+ * Fill a row from the last purchase of the same product: quantity, unit and
+ * category when they are blank, and the price for as long as the user has
+ * not typed one. Prefilled values are undone if the name changes.
+ */
+function prefill(row: ProductRow) {
+  const name = key(row.name.trim())
+  const last = store.lastPurchase(row.name, { currency, shop: shop.value })
+  if (row.prefilledFor !== name) {
+    row.prefilledFor = name
+    if (row.autoQuantity) {
+      row.quantityText = ''
+      row.unit = DEFAULT_QUANTITY_UNIT
+      row.autoQuantity = false
+    }
+    if (row.autoCategory) {
+      row.category = ''
+      row.autoCategory = false
+    }
+    if (last?.quantity && !row.quantityText.trim()) {
+      row.quantityText = String(last.quantity.value)
+      row.unit = last.quantity.unit
+      row.autoQuantity = true
+    }
+    const category = categories.value.find((c) => key(c) === key(last?.category ?? ''))
+    if (category && !rowCategory(row)) {
+      row.category = category
+      row.autoCategory = true
+    }
+  }
+  if (row.autoPrice) {
+    const price = suggestedPrice(row, last)
+    const text = price === null ? '' : amountToInput(price, currency)
+    if (row.amountText !== text) row.amountText = text
+  }
+}
+
 const productRows = ref<ProductRow[]>(
   original?.products.length ? original.products.map(productRow) : [productRow()],
 )
+
+// Re-run when names, quantities, the shop or the loaded history change.
+watchEffect(() => {
+  for (const row of productRows.value) prefill(row)
+})
 
 const breakdownOpen = ref(
   !!original && (original.categoryAmounts.length > 0 || original.products.length > 0),
@@ -153,11 +232,35 @@ function priceLabel(row: ProductRow): string {
 function priceHint(row: ProductRow): string | undefined {
   const price = parseAmount(row.amountText, currency)
   const value = parseQuantity(row.quantityText, row.unit)
-  if (price === null || value === null) return undefined
+  const source = row.autoPrice && price !== null ? 'From your last purchase' : undefined
+  if (price === null || value === null) return source
   const { amount, unitPrice } = priceFields(price, { value, unit: row.unit })
-  return row.unit === 'pcs'
-    ? `${money(amount)} for ${formatQuantity({ value, unit: row.unit })}`
-    : formatUnitPrice(unitPrice!, row.unit, currency)
+  const detail =
+    row.unit === 'pcs'
+      ? `${money(amount)} for ${formatQuantity({ value, unit: row.unit })}`
+      : formatUnitPrice(unitPrice!, row.unit, currency)
+  return source ? `${source} · ${detail}` : detail
+}
+
+/* User edits take a field out of prefilling. */
+function setCategory(row: ProductRow, category: string) {
+  row.category = category
+  row.autoCategory = false
+}
+
+function setQuantity(row: ProductRow, text: string) {
+  row.quantityText = text
+  row.autoQuantity = false
+}
+
+function setUnit(row: ProductRow, unit: QuantityUnit) {
+  row.unit = unit
+  row.autoQuantity = false
+}
+
+function setPrice(row: ProductRow, text: string) {
+  row.amountText = text
+  row.autoPrice = false
 }
 
 function removeProduct(id: number) {
@@ -485,7 +588,7 @@ async function submit() {
                   :id="`${breakdownId}-category-${row.id}`"
                   :value="rowCategory(row) ?? ''"
                   :disabled="!categories.length"
-                  @change="row.category = ($event.target as HTMLSelectElement).value"
+                  @change="setCategory(row, ($event.target as HTMLSelectElement).value)"
                 >
                   <option value="">
                     {{ categories.length ? 'None' : 'Add categories above' }}
@@ -497,18 +600,21 @@ async function submit() {
               </div>
             </div>
             <QuantityInput
-              v-model="row.quantityText"
-              v-model:unit="row.unit"
+              :model-value="row.quantityText"
+              :unit="row.unit"
+              @update:model-value="setQuantity(row, $event)"
+              @update:unit="setUnit(row, $event)"
               class="product-quantity"
               :error="submitted ? productErrors[row.id]?.quantity : undefined"
             />
             <AmountInput
-              v-model="row.amountText"
+              :model-value="row.amountText"
               class="product-price"
               :label="priceLabel(row)"
               :hint="priceHint(row)"
               :currency="currency"
               :error="submitted ? productErrors[row.id]?.amount : undefined"
+              @update:model-value="setPrice(row, $event)"
             />
             <button
               type="button"

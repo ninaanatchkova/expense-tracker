@@ -211,4 +211,116 @@ describe('expenses store', () => {
     const updated = await store.update(added.id, { categories: ['Groceries'] })
     expect(updated.products.map((p) => p.category)).toEqual(['Groceries', undefined, undefined])
   })
+
+  it('finds the last purchase of a product, preferring the same shop and currency', async () => {
+    const store = useExpensesStore()
+    const base = { currency: 'EUR', categories: ['x'], amount: 1000 }
+    await store.add({
+      ...base,
+      shop: 'Lidl',
+      date: '2026-12-01',
+      products: [{ name: 'Milk', amount: 100 }],
+    })
+    await store.add({
+      ...base,
+      shop: 'Lidl',
+      date: '2026-12-05',
+      products: [{ name: 'Milk', amount: 110 }],
+    })
+    await store.add({
+      ...base,
+      shop: 'Billa',
+      date: '2026-12-10',
+      products: [{ name: 'milk', amount: 130 }],
+    })
+    await store.add({
+      ...base,
+      currency: 'USD',
+      shop: 'Lidl',
+      date: '2026-12-15',
+      products: [{ name: 'Milk', amount: 999 }],
+    })
+
+    expect(store.lastPurchase(' MILK ', { currency: 'EUR', shop: 'lidl' })?.amount).toBe(110)
+    expect(store.lastPurchase('Milk', { currency: 'EUR', shop: 'Kaufland' })?.amount).toBe(130)
+    expect(store.lastPurchase('Milk', { currency: 'EUR' })?.amount).toBe(130)
+    expect(store.lastPurchase('Milk', { currency: 'USD' })?.amount).toBe(999)
+    expect(store.lastPurchase('Bread', { currency: 'EUR' })).toBeUndefined()
+    expect(store.lastPurchase('', { currency: 'EUR' })).toBeUndefined()
+  })
+
+  it('keeps product price histories in step with added, edited, deleted and restored expenses', async () => {
+    const store = useExpensesStore()
+    const base = { currency: 'EUR', categories: ['x'], amount: 1000, shop: 'Lidl' }
+    const prices = async (name: string) =>
+      (await store.priceHistory(name))?.prices.map((p) => [p.amount, p.date])
+
+    await store.add({ ...base, date: '2026-11-28', products: [{ name: 'Milk', amount: 100 }] })
+    const second = await store.add({
+      ...base,
+      date: '2026-12-01',
+      products: [{ name: 'milk', amount: 100 }],
+    })
+    const third = await store.add({
+      ...base,
+      date: '2026-12-07',
+      products: [{ name: 'Milk', amount: 120 }],
+    })
+    expect(await prices('MILK')).toEqual([
+      [100, '2026-12-01'],
+      [120, '2026-12-07'],
+    ])
+
+    // Editing a price or renaming a product rebuilds both affected histories.
+    await store.update(third.id, { products: [{ name: 'Oat milk', amount: 120 }] })
+    expect(await prices('Milk')).toEqual([[100, '2026-12-01']])
+    expect(await prices('Oat milk')).toEqual([[120, '2026-12-07']])
+
+    await store.remove(second.id)
+    expect(await prices('Milk')).toEqual([[100, '2026-11-28']])
+    await store.remove(third.id)
+    expect(await store.priceHistory('Oat milk')).toBeUndefined()
+
+    await store.restore(second.id)
+    expect(await prices('Milk')).toEqual([[100, '2026-12-01']])
+    expect((await storage.listPrices()).map((p) => p.key)).toEqual(['milk'])
+  })
+
+  it('looks up the current price from the price history', async () => {
+    const store = useExpensesStore()
+    const base = { currency: 'EUR', categories: ['x'], amount: 1000 }
+    const buy = (shop: string, date: string, amount: number, currency = 'EUR') =>
+      store.add({ ...base, currency, shop, date, products: [{ name: 'Milk', amount }] })
+    await buy('Lidl', '2026-12-01', 100)
+    await buy('Lidl', '2026-12-07', 120)
+    await buy('Billa', '2026-12-10', 130)
+    await buy('Lidl', '2026-12-12', 999, 'USD')
+    await store.add({
+      ...base,
+      shop: 'Lidl',
+      date: '2026-12-13',
+      products: [{ name: 'Milk', amount: 199, quantity: { value: 1000, unit: 'ml' } }],
+    })
+    const price = (shop: string, basis: 'item' | 'l' = 'item', currency = 'EUR') =>
+      store.latestPrice('milk', { currency, basis, shop })?.amount
+
+    expect(price('lidl')).toBe(120) // current price at that shop, though Billa's is newer
+    expect(price('Kaufland')).toBe(130) // most recent anywhere
+    expect(price('')).toBe(130)
+    expect(price('Lidl', 'item', 'USD')).toBe(999)
+    expect(price('Lidl', 'l')).toBe(199)
+    expect(store.latestPrice('Bread', { currency: 'EUR', basis: 'item' })).toBeUndefined()
+  })
+
+  it('loads price histories from storage', async () => {
+    await storage.putPrices({
+      key: 'milk',
+      name: 'Milk',
+      prices: [{ amount: 105, basis: 'item', currency: 'EUR', shop: 'Lidl', date: '2026-12-01' }],
+    })
+    const store = useExpensesStore()
+    expect(store.latestPrice('Milk', { currency: 'EUR', basis: 'item' })).toBeUndefined()
+    await store.load()
+    expect(store.latestPrice('Milk', { currency: 'EUR', basis: 'item' })?.amount).toBe(105)
+  })
 })

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { formatUnitPrice, priceFields, priceInput } from '../products'
+import { formatUnitPrice, priceFields, priceFromRecord, priceInput } from '../products'
 
 describe('priceFields', () => {
   it('uses the price as the total when there is no quantity', () => {
@@ -40,5 +40,25 @@ describe('formatUnitPrice', () => {
     expect(formatUnitPrice(120, 'pcs', 'EUR')).toBe('€1.20 / item')
     expect(formatUnitPrice(398, 'g', 'EUR')).toBe('€3.98 / kg')
     expect(formatUnitPrice(133, 'ml', 'EUR')).toBe('€1.33 / l')
+  })
+})
+
+describe('priceFromRecord', () => {
+  it('uses the price per item for items', () => {
+    expect(priceFromRecord({ amount: 120, basis: 'item' }, 'pcs', 6)).toBe(120)
+    expect(priceFromRecord({ amount: 120, basis: 'item' }, 'pcs', null)).toBe(120)
+  })
+
+  it('scales the price per kg / litre to the quantity', () => {
+    expect(priceFromRecord({ amount: 398, basis: 'kg' }, 'g', 500)).toBe(199)
+    expect(priceFromRecord({ amount: 398, basis: 'kg' }, 'g', 250)).toBe(100)
+    expect(priceFromRecord({ amount: 133, basis: 'l' }, 'ml', 1500)).toBe(200)
+  })
+
+  it('suggests nothing across bases or without a quantity to scale', () => {
+    expect(priceFromRecord({ amount: 398, basis: 'kg' }, 'ml', 500)).toBeNull()
+    expect(priceFromRecord({ amount: 398, basis: 'kg' }, 'pcs', 1)).toBeNull()
+    expect(priceFromRecord({ amount: 120, basis: 'item' }, 'g', 100)).toBeNull()
+    expect(priceFromRecord({ amount: 398, basis: 'kg' }, 'g', null)).toBeNull()
   })
 })

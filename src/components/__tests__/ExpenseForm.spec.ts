@@ -585,4 +585,139 @@ describe('ExpenseForm', () => {
       wrapper.unmount()
     })
   })
+
+  describe('prefilling from past purchases', () => {
+    const history = async () => {
+      const store = useExpensesStore()
+      const base = { currency: 'EUR', categories: ['Groceries'], amount: 5000 }
+      await store.add({
+        ...base,
+        shop: 'Billa',
+        date: '2026-12-10',
+        products: [
+          { name: 'Ham', amount: 250, quantity: { value: 500, unit: 'g' }, unitPrice: 500 },
+        ],
+      })
+      await store.add({
+        ...base,
+        shop: 'Lidl',
+        date: '2026-12-01',
+        products: [
+          {
+            name: 'Ham',
+            amount: 199,
+            quantity: { value: 500, unit: 'g' },
+            unitPrice: 398,
+            category: 'Groceries',
+          },
+          { name: 'Eggs', amount: 360, quantity: { value: 3, unit: 'pcs' }, unitPrice: 120 },
+        ],
+      })
+      await store.add({
+        ...base,
+        currency: 'USD',
+        shop: 'Lidl',
+        date: '2026-12-15',
+        products: [{ name: 'Eggs', amount: 999 }],
+      })
+    }
+
+    const setUp = async (shopName = 'Lidl') => {
+      await history()
+      const wrapper = mount(ExpenseForm, { attachTo: document.body })
+      await fill(wrapper, shopName, 'Groceries', '20')
+      await openBreakdown(wrapper)
+      await tab(wrapper, 'Products').trigger('click')
+      const productPanel = panel(wrapper, 'Products')
+      const [name, quantity, price] = productPanel.findAll('input')
+      const value = (input: typeof name) => (input!.element as HTMLInputElement).value
+      const select = (selector: string) =>
+        (productPanel.get(selector).element as HTMLSelectElement).value
+      return {
+        wrapper,
+        productPanel,
+        name: name!,
+        quantity: quantity!,
+        price: price!,
+        value,
+        select,
+      }
+    }
+
+    it('fills price, quantity, unit and category from the last purchase at the same shop', async () => {
+      const { wrapper, productPanel, name, quantity, price, value, select } = await setUp()
+      await name.setValue('ham')
+      expect(value(quantity)).toBe('500')
+      expect(select('select[aria-label="Quantity unit"]')).toBe('g')
+      expect(select('select:not([aria-label])')).toBe('Groceries')
+      expect(value(price)).toBe('1.99') // Lidl's price, not the newer one from Billa
+      expect(productPanel.get('.field-hint').text()).toBe('From your last purchase · €3.98 / kg')
+
+      // While untouched, the price follows the quantity using the price per kg.
+      await quantity.setValue('250')
+      expect(value(price)).toBe('1.00')
+      wrapper.unmount()
+    })
+
+    it('uses another shop when the product was never bought at this one', async () => {
+      const { wrapper, name, price, value } = await setUp('Kaufland')
+      await name.setValue('Ham')
+      expect(value(price)).toBe('2.50') // the most recent, at Billa
+      wrapper.unmount()
+    })
+
+    it('fills the per-item price, ignoring purchases in other currencies', async () => {
+      const { wrapper, productPanel, name, quantity, price, value } = await setUp()
+      await name.setValue('Eggs')
+      expect(value(price)).toBe('1.20')
+      await quantity.setValue('6')
+      expect(value(price)).toBe('1.20')
+      expect(productPanel.get('.field-hint').text()).toBe(
+        'From your last purchase · €7.20 for 6 items',
+      )
+      wrapper.unmount()
+    })
+
+    it('never overwrites what the user typed', async () => {
+      const { wrapper, productPanel, name, quantity, price, value } = await setUp()
+      await name.setValue('Ham')
+      await price.setValue('2.20')
+      await quantity.setValue('750')
+      expect(value(price)).toBe('2.20')
+      expect(productPanel.get('.field-hint').text()).toBe('€2.93 / kg')
+
+      await name.setValue('Ham sliced') // not bought before
+      expect(value(price)).toBe('2.20')
+      expect(value(quantity)).toBe('750')
+      wrapper.unmount()
+    })
+
+    it('undoes the prefill when the name changes to an unknown product', async () => {
+      const { wrapper, name, quantity, price, value, select } = await setUp()
+      await name.setValue('Ham')
+      await name.setValue('Hammer')
+      expect(value(price)).toBe('')
+      expect(value(quantity)).toBe('')
+      expect(select('select[aria-label="Quantity unit"]')).toBe('pcs')
+      expect(select('select:not([aria-label])')).toBe('')
+      wrapper.unmount()
+    })
+
+    it('leaves prices alone when editing an expense', async () => {
+      await history()
+      const store = useExpensesStore()
+      const original = await store.add({
+        amount: 1000,
+        currency: 'EUR',
+        shop: 'Lidl',
+        categories: ['Groceries'],
+        products: [{ name: 'Eggs', amount: 500 }],
+        date: '2026-12-18',
+      })
+      const wrapper = mount(ExpenseForm, { props: { expense: original }, attachTo: document.body })
+      const price = panel(wrapper, 'Products').findAll('input')[2]!
+      expect((price.element as HTMLInputElement).value).toBe('5.00')
+      wrapper.unmount()
+    })
+  })
 })

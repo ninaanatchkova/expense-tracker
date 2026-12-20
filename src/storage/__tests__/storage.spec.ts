@@ -79,6 +79,25 @@ describe.each(backends)('%s storage', (_name, create) => {
     await expect(storage.remove('missing')).resolves.toBeUndefined()
   })
 
+  it('stores, lists and removes product price histories', async () => {
+    const milk = {
+      key: 'milk',
+      name: 'Milk',
+      prices: [
+        { amount: 100, basis: 'item' as const, currency: 'EUR', shop: 'Lidl', date: '2026-12-01' },
+      ],
+    }
+    const bread = { ...milk, key: 'bread', name: 'Bread' }
+    await storage.putPrices(milk)
+    await storage.putPrices(bread)
+    expect(await storage.getPrices('milk')).toEqual(milk)
+    expect(await storage.getPrices('eggs')).toBeUndefined()
+    expect((await storage.listPrices()).map((p) => p.key)).toEqual(['bread', 'milk'])
+    await storage.removePrices('milk')
+    await storage.removePrices('missing')
+    expect((await storage.listPrices()).map((p) => p.key)).toEqual(['bread'])
+  })
+
   it('changedSince returns records updated after the given time, including tombstones', async () => {
     const old = expense({ updatedAt: 100 })
     const fresh = expense({ updatedAt: 200 })
@@ -120,5 +139,46 @@ describe('IndexedDB storage migration', () => {
     const storage = createIndexedDbStorage({ factory })
     expect(await storage.get('a')).toEqual(expense({ id: 'a', categories: ['food'] }))
     expect((await storage.get('b'))?.categories).toEqual([])
+  })
+})
+
+describe('IndexedDB storage migration to version 3', () => {
+  it('builds price histories from the existing expenses', async () => {
+    const factory = new IDBFactory()
+    const lidl = expense({
+      id: 'a',
+      date: '2026-11-28',
+      products: [{ name: 'Milk', amount: 100 }],
+    })
+    const later = expense({
+      id: 'b',
+      date: '2026-12-01',
+      products: [{ name: 'Milk', amount: 100 }],
+    })
+    await new Promise<void>((resolve, reject) => {
+      const request = factory.open('expense-tracker', 2)
+      request.onupgradeneeded = () => {
+        const store = request.result.createObjectStore('expenses', { keyPath: 'id' })
+        store.createIndex('updatedAt', 'updatedAt')
+        store.put(lidl)
+        store.put(later)
+      }
+      request.onsuccess = () => {
+        request.result.close()
+        resolve()
+      }
+      request.onerror = () => reject(request.error)
+    })
+
+    const storage = createIndexedDbStorage({ factory })
+    expect(await storage.listPrices()).toEqual([
+      {
+        key: 'milk',
+        name: 'Milk',
+        prices: [
+          { amount: 100, basis: 'item', currency: 'EUR', shop: 'Corner Shop', date: '2026-12-01' },
+        ],
+      },
+    ])
   })
 })

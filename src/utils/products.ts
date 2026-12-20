@@ -1,8 +1,6 @@
-import type { ProductLine, Quantity, QuantityUnit } from '@/storage'
+import { PRICE_BASIS } from '@/storage'
+import type { PriceRecord, ProductLine, Quantity, QuantityUnit } from '@/storage'
 import { formatAmount } from './money'
-
-/** What a product's unit price is quoted per: one item, a kilogram or a litre. */
-export const UNIT_PRICE_BASIS: Record<QuantityUnit, string> = { pcs: 'item', g: 'kg', ml: 'l' }
 
 /**
  * The stored price fields for what the user typed as the price. For items
@@ -27,5 +25,21 @@ export function priceInput(product: ProductLine): number {
 
 /** E.g. "€1.20 / item", "€3.98 / kg", "€1.99 / l". */
 export function formatUnitPrice(unitPrice: number, unit: QuantityUnit, currency: string): string {
-  return `${formatAmount(unitPrice, currency)} / ${UNIT_PRICE_BASIS[unit]}`
+  return `${formatAmount(unitPrice, currency)} / ${PRICE_BASIS[unit]}`
+}
+
+/**
+ * What to put in the price field from a price-history record, given the
+ * quantity being entered (value null when not entered yet): the price per
+ * item for items, or the price per kg / litre scaled to the quantity. Null
+ * when the record is quoted per something else or there is no quantity to scale.
+ */
+export function priceFromRecord(
+  record: Pick<PriceRecord, 'amount' | 'basis'>,
+  unit: QuantityUnit,
+  value: number | null,
+): number | null {
+  if (record.basis !== PRICE_BASIS[unit]) return null
+  if (unit === 'pcs') return record.amount
+  return value === null ? null : Math.round((record.amount * value) / 1000)
 }

@@ -71,6 +71,34 @@ export type NewExpense = Pick<Expense, 'amount' | 'currency' | 'categories' | 'd
 /** Fields the caller may change on an existing expense. */
 export type ExpenseChanges = Partial<NewExpense>
 
+/** What a product price is quoted per: one item, a kilogram or a litre. */
+export type PriceBasis = 'item' | 'kg' | 'l'
+
+/**
+ * One price in a product's history. A new entry starts whenever the price
+ * changes at that shop (in that currency and basis); while it stays the same,
+ * `date` moves forward to the latest purchase at that price.
+ */
+export interface PriceRecord {
+  /** Integer minor units per `basis` */
+  amount: number
+  basis: PriceBasis
+  currency: string
+  shop: string
+  /** Latest date (YYYY-MM-DD) the product was bought at this price, before it changed. */
+  date: string
+}
+
+/** Price history of one product, derived from the expenses that list it. */
+export interface ProductPrices {
+  /** Trimmed, lowercased product name; the record's key. */
+  key: string
+  /** Product name as most recently spelt. */
+  name: string
+  /** Oldest first. */
+  prices: PriceRecord[]
+}
+
 export interface ListOptions {
   /** Include tombstones of deleted expenses. Default false. */
   includeDeleted?: boolean
@@ -91,4 +119,12 @@ export interface ExpenseStorage {
   remove(id: string): Promise<void>
   /** Expenses (including tombstones) with updatedAt > since; for syncing. */
   changedSince(since: number): Promise<Expense[]>
+  /** All product price histories, by name. */
+  listPrices(): Promise<ProductPrices[]>
+  /** A product's price history by key (see productKey); undefined if none. */
+  getPrices(key: string): Promise<ProductPrices | undefined>
+  /** Insert or replace a product's price history. */
+  putPrices(prices: ProductPrices): Promise<void>
+  /** Delete a product's price history. No-op if missing. */
+  removePrices(key: string): Promise<void>
 }

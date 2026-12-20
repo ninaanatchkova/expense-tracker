@@ -5,6 +5,7 @@ import type { ExpenseStorage } from './types'
 export type * from './types'
 export { createIndexedDbStorage } from './indexedDbStorage'
 export { createMemoryStorage } from './memoryStorage'
+export { buildPriceHistory, PRICE_BASIS, productKey, unitPriceOf } from './priceHistory'
 
 let current: ExpenseStorage | undefined
 

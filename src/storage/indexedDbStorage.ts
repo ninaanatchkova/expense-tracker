@@ -1,9 +1,11 @@
-import type { Expense, ExpenseStorage, ListOptions } from './types'
+import type { Expense, ExpenseStorage, ListOptions, ProductPrices } from './types'
+import { buildAllPriceHistories } from './priceHistory'
 import { sortByDateDesc } from './sort'
 
 const DB_NAME = 'expense-tracker'
-const DB_VERSION = 2
+const DB_VERSION = 3
 const STORE = 'expenses'
+const PRICES = 'productPrices'
 
 function promisify<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -41,6 +43,14 @@ function openDatabase(name: string, factory: IDBFactory): Promise<IDBDatabase> {
           cursor.continue()
         }
       }
+      // Version 3: per-product price histories, built from the existing expenses.
+      if (event.oldVersion < 3) {
+        const prices = db.createObjectStore(PRICES, { keyPath: 'key' })
+        const all = request.transaction!.objectStore(STORE).getAll()
+        all.onsuccess = () => {
+          for (const history of buildAllPriceHistories(all.result as Expense[])) prices.put(history)
+        }
+      }
     }
     request.onsuccess = () => {
       const db = request.result
@@ -72,8 +82,8 @@ export function createIndexedDbStorage(options: IndexedDbStorageOptions = {}): E
     return dbPromise
   }
 
-  async function store(mode: IDBTransactionMode): Promise<IDBObjectStore> {
-    return (await db()).transaction(STORE, mode).objectStore(STORE)
+  async function store(mode: IDBTransactionMode, name = STORE): Promise<IDBObjectStore> {
+    return (await db()).transaction(name, mode).objectStore(name)
   }
 
   async function getRaw(id: string): Promise<Expense | undefined> {
@@ -108,6 +118,23 @@ export function createIndexedDbStorage(options: IndexedDbStorageOptions = {}): E
     async changedSince(since) {
       const range = IDBKeyRange.lowerBound(since, true)
       return promisify<Expense[]>((await store('readonly')).index('updatedAt').getAll(range))
+    },
+
+    async listPrices() {
+      const all = await promisify<ProductPrices[]>((await store('readonly', PRICES)).getAll())
+      return all.sort((a, b) => a.key.localeCompare(b.key))
+    },
+
+    async getPrices(key) {
+      return promisify<ProductPrices | undefined>((await store('readonly', PRICES)).get(key))
+    },
+
+    async putPrices(prices) {
+      await promisify((await store('readwrite', PRICES)).put(prices))
+    },
+
+    async removePrices(key) {
+      await promisify((await store('readwrite', PRICES)).delete(key))
     },
   }
 }
