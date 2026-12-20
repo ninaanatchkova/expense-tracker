@@ -65,9 +65,6 @@ const unitLabel = (u: { currency: string; basis: string }) => `${u.currency} per
 <template>
   <div class="page">
     <header class="top-bar">
-      <RouterLink :to="{ name: 'dashboard' }" class="icon-button" aria-label="Back to expenses">
-        <MaterialIcon name="arrow_back" />
-      </RouterLink>
       <h1>Products</h1>
     </header>
 
