@@ -8,7 +8,7 @@ import { useExpensesStore } from '@/stores/expenses'
 const router = useRouter()
 const store = useExpensesStore()
 
-// Load past expenses so the shop and category fields can suggest them.
+// Load past expenses so the shop, category and product fields can suggest them.
 onMounted(() => {
   if (!store.loaded) store.load().catch(() => {})
 })

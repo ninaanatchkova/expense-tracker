@@ -18,6 +18,8 @@ const props = withDefaults(
     placeholder?: string
     error?: string
     maxSuggestions?: number
+    /** Values never suggested, e.g. ones already chosen (case-insensitive). */
+    exclude?: string[]
   }>(),
   {
     icon: undefined,
@@ -25,9 +27,15 @@ const props = withDefaults(
     placeholder: undefined,
     error: undefined,
     maxSuggestions: 8,
+    exclude: () => [],
   },
 )
 const model = defineModel<string>({ required: true })
+const emit = defineEmits<{ select: [value: string] }>()
+defineSlots<{
+  /** Content inside the field before the text input, e.g. chips. */
+  prefix?: () => unknown
+}>()
 
 const id = useId()
 const listId = `${id}-list`
@@ -43,9 +51,10 @@ const matches = computed(() => {
   const query = model.value.trim().toLocaleLowerCase()
   const prefix: string[] = []
   const infix: string[] = []
+  const excluded = new Set(props.exclude.map((e) => e.toLocaleLowerCase()))
   for (const suggestion of props.suggestions) {
     const lower = suggestion.toLocaleLowerCase()
-    if (lower === query) continue
+    if (lower === query || excluded.has(lower)) continue
     if (lower.startsWith(query)) prefix.push(suggestion)
     else if (lower.includes(query)) infix.push(suggestion)
   }
@@ -71,6 +80,7 @@ function select(value: string) {
   model.value = value
   open.value = false
   active.value = -1
+  emit('select', value)
 }
 
 function move(step: 1 | -1) {
@@ -122,6 +132,7 @@ defineExpose({ focus: () => input.value?.focus() })
     <label :for="id" class="field-label">{{ label }}</label>
     <div class="field-control">
       <MaterialIcon v-if="icon" :name="icon" class="field-leading" />
+      <slot name="prefix" />
       <input
         :id="id"
         ref="input"

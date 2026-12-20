@@ -1,13 +1,17 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, reactive, ref, useId } from 'vue'
 import AmountInput from './AmountInput.vue'
 import AutocompleteInput from './AutocompleteInput.vue'
 import MaterialIcon from './MaterialIcon.vue'
+import QuantityInput from './QuantityInput.vue'
+import TagInput from './TagInput.vue'
 import TimestampField from './TimestampField.vue'
 import { useExpensesStore } from '@/stores/expenses'
-import type { Expense } from '@/storage'
-import { amountToInput, DEFAULT_CURRENCY, parseAmount } from '@/utils/money'
+import type { CategoryAmount, Expense, ProductLine, QuantityUnit } from '@/storage'
+import { amountToInput, DEFAULT_CURRENCY, formatAmount, parseAmount } from '@/utils/money'
 import { splitLocalDateTime, toLocalDateTime } from '@/utils/datetime'
+import { formatUnitPrice, priceFields, priceInput } from '@/utils/products'
+import { DEFAULT_QUANTITY_UNIT, formatQuantity, parseQuantity } from '@/utils/quantity'
 
 /**
  * Logs a new expense, or edits `expense` when given. Fields are initialised
@@ -27,8 +31,140 @@ const currency = original?.currency ?? props.currency
 /** null = use the time the form is saved. */
 const timestamp = ref<string | null>(original ? `${original.date}T${original.time}` : null)
 const shop = ref(original?.shop ?? '')
-const category = ref(original?.category ?? '')
+const categories = ref<string[]>([...(original?.categories ?? [])])
 const amountText = ref(original ? amountToInput(original.amount, original.currency) : '')
+
+/* Optional breakdown */
+
+type Tab = 'categories' | 'products'
+interface ProductRow {
+  id: number
+  name: string
+  amountText: string
+  quantityText: string
+  unit: QuantityUnit
+  /** One of `categories`, or '' for none. */
+  category: string
+}
+
+const key = (category: string) => category.toLocaleLowerCase()
+const money = (minor: number) => formatAmount(minor, currency)
+
+/** Amount text per category, keyed case-insensitively. Kept for removed tags so re-adding restores it. */
+/** Total and count of products per category, keyed case-insensitively. */
+function productTotals(lines: ProductLine[]): Map<string, { amount: number; count: number }> {
+  const totals = new Map<string, { amount: number; count: number }>()
+  for (const line of lines) {
+    if (!line.category) continue
+    const entry = totals.get(key(line.category)) ?? { amount: 0, count: 0 }
+    totals.set(key(line.category), { amount: entry.amount + line.amount, count: entry.count + 1 })
+  }
+  return totals
+}
+
+/**
+ * Amount text typed per category, keyed case-insensitively; blank means "use
+ * the category's products". Kept for removed tags so re-adding restores it.
+ * A saved amount equal to its products' total loads blank, so it keeps following them.
+ */
+const originalProductTotals = productTotals(original?.products ?? [])
+const categoryAmountText = reactive<Record<string, string>>(
+  Object.fromEntries(
+    (original?.categoryAmounts ?? [])
+      .filter((a) => originalProductTotals.get(key(a.category))?.amount !== a.amount)
+      .map((a) => [key(a.category), amountToInput(a.amount, currency)]),
+  ),
+)
+
+let nextRowId = 0
+const productRow = (product?: ProductLine): ProductRow => ({
+  id: nextRowId++,
+  name: product?.name ?? '',
+  amountText: product ? amountToInput(priceInput(product), currency) : '',
+  quantityText: product?.quantity ? String(product.quantity.value) : '',
+  unit: product?.quantity?.unit ?? DEFAULT_QUANTITY_UNIT,
+  category: product?.category ?? '',
+})
+const productRows = ref<ProductRow[]>(
+  original?.products.length ? original.products.map(productRow) : [productRow()],
+)
+
+const breakdownOpen = ref(
+  !!original && (original.categoryAmounts.length > 0 || original.products.length > 0),
+)
+const tab = ref<Tab>(
+  original && !original.categoryAmounts.length && original.products.length
+    ? 'products'
+    : 'categories',
+)
+
+const breakdownId = useId()
+const tabId = (t: Tab) => `${breakdownId}-tab-${t}`
+const panelId = (t: Tab) => `${breakdownId}-panel-${t}`
+const tabs: { id: Tab; label: string; icon: string }[] = [
+  { id: 'categories', label: 'By category', icon: 'label' },
+  { id: 'products', label: 'Products', icon: 'shopping_basket' },
+]
+
+const tabButtons = ref<HTMLButtonElement[]>([])
+const categoriesPanel = ref<HTMLElement>()
+const productsPanel = ref<HTMLElement>()
+const panels = { categories: categoriesPanel, products: productsPanel }
+
+function selectTab(next: Tab, focus = false) {
+  tab.value = next
+  if (focus) nextTick(() => tabButtons.value[tabs.findIndex((t) => t.id === next)]?.focus())
+}
+
+function onTabKeydown(event: KeyboardEvent) {
+  const index = tabs.findIndex((t) => t.id === tab.value)
+  const target =
+    event.key === 'ArrowRight'
+      ? tabs[(index + 1) % tabs.length]
+      : event.key === 'ArrowLeft'
+        ? tabs[(index - 1 + tabs.length) % tabs.length]
+        : event.key === 'Home'
+          ? tabs[0]
+          : event.key === 'End'
+            ? tabs[tabs.length - 1]
+            : undefined
+  if (!target) return
+  event.preventDefault()
+  selectTab(target.id, true)
+}
+
+async function addProduct() {
+  productRows.value.push(productRow())
+  await nextTick()
+  const inputs = productsPanel.value?.querySelectorAll<HTMLInputElement>('input[role="combobox"]')
+  inputs?.[inputs.length - 1]?.focus()
+}
+
+/** The row's category if the expense still has it (tags can be removed after choosing). */
+function rowCategory(row: ProductRow): string | undefined {
+  return categories.value.find((c) => key(c) === key(row.category))
+}
+
+/** Label and helper text for a row's price field, which means per item when counting items. */
+function priceLabel(row: ProductRow): string {
+  return row.unit === 'pcs' ? 'Price per item' : 'Price'
+}
+
+function priceHint(row: ProductRow): string | undefined {
+  const price = parseAmount(row.amountText, currency)
+  const value = parseQuantity(row.quantityText, row.unit)
+  if (price === null || value === null) return undefined
+  const { amount, unitPrice } = priceFields(price, { value, unit: row.unit })
+  return row.unit === 'pcs'
+    ? `${money(amount)} for ${formatQuantity({ value, unit: row.unit })}`
+    : formatUnitPrice(unitPrice!, row.unit, currency)
+}
+
+function removeProduct(id: number) {
+  productRows.value = productRows.value.filter((r) => r.id !== id)
+}
+
+/* Parsing and validation */
 
 const submitted = ref(false)
 const saving = ref(false)
@@ -36,15 +172,73 @@ const saveError = ref<string | null>(null)
 
 const amount = computed(() => parseAmount(amountText.value, currency))
 
+/** What the products assigned to each category add up to. */
+const productTotalsByCategory = computed(() => productTotals(products.value))
+
+/** A typed amount wins; a blank one falls back to the category's products. */
+const categoryAmounts = computed<CategoryAmount[]>(() =>
+  categories.value.flatMap((category) => {
+    const typed = parseAmount(categoryAmountText[key(category)] ?? '', currency)
+    const fromProducts = productTotalsByCategory.value.get(key(category))
+    const amount = typed ?? fromProducts?.amount ?? null
+    return amount === null ? [] : [{ category, amount }]
+  }),
+)
+
+function categoryPlaceholder(category: string): string | undefined {
+  const fromProducts = productTotalsByCategory.value.get(key(category))
+  return fromProducts ? amountToInput(fromProducts.amount, currency) : undefined
+}
+
+function categoryHint(category: string): string | undefined {
+  const fromProducts = productTotalsByCategory.value.get(key(category))
+  if (!fromProducts) return undefined
+  const products = `${money(fromProducts.amount)} from ${fromProducts.count} ${fromProducts.count === 1 ? 'product' : 'products'}`
+  return categoryAmountText[key(category)]?.trim() ? `Includes ${products}` : products
+}
+
+const products = computed<ProductLine[]>(() =>
+  productRows.value.flatMap((row) => {
+    const price = parseAmount(row.amountText, currency)
+    if (!row.name.trim() || price === null) return []
+    const value = parseQuantity(row.quantityText, row.unit)
+    const quantity = value === null ? undefined : { value, unit: row.unit }
+    const category = rowCategory(row)
+    const line: ProductLine = {
+      name: row.name.trim(),
+      ...priceFields(price, quantity),
+      ...(quantity ? { quantity } : {}),
+      ...(category ? { category } : {}),
+    }
+    return [line]
+  }),
+)
+
+const sum = (lines: { amount: number }[]) => lines.reduce((total, line) => total + line.amount, 0)
+const categorySum = computed(() => sum(categoryAmounts.value))
+const productSum = computed(() => sum(products.value))
+
+function optionalAmountError(text: string): string | undefined {
+  return text.trim() && parseAmount(text, currency) === null
+    ? 'Enter a valid amount, e.g. 2.50'
+    : undefined
+}
+
+function overTotalError(assigned: number, what: string): string | undefined {
+  return amount.value !== null && assigned > amount.value
+    ? `${what} add up to ${money(assigned)}, more than the total of ${money(amount.value)}`
+    : undefined
+}
+
 interface FieldErrors {
   shop?: string
-  category?: string
+  categories?: string
   amount?: string
 }
 
 const errors = computed<FieldErrors>(() => ({
   shop: shop.value.trim() ? undefined : 'Enter the shop name',
-  category: category.value.trim() ? undefined : 'Enter a category',
+  categories: categories.value.length ? undefined : 'Add at least one category',
   amount: !amountText.value.trim()
     ? 'Enter the amount'
     : amount.value === null
@@ -54,16 +248,84 @@ const errors = computed<FieldErrors>(() => ({
         : undefined,
 }))
 
+const categoryErrors = computed(() => {
+  const result: Record<string, string> = {}
+  for (const category of categories.value) {
+    const text = categoryAmountText[key(category)] ?? ''
+    const typed = parseAmount(text, currency)
+    const fromProducts = productTotalsByCategory.value.get(key(category))?.amount ?? 0
+    const error =
+      optionalAmountError(text) ??
+      (typed !== null && typed < fromProducts
+        ? `Must be at least ${money(fromProducts)}, the total of its products`
+        : undefined)
+    if (error) result[key(category)] = error
+  }
+  return result
+})
+
+const productErrors = computed(() => {
+  const result: Record<number, { name?: string; amount?: string; quantity?: string }> = {}
+  for (const row of productRows.value) {
+    const hasName = !!row.name.trim()
+    const hasAmount = !!row.amountText.trim()
+    const hasQuantity = !!row.quantityText.trim()
+    if (!hasName && !hasAmount && !hasQuantity) continue // blank rows are ignored
+    const error = {
+      name: hasName ? undefined : 'Enter the product',
+      amount: hasAmount ? optionalAmountError(row.amountText) : 'Enter the price',
+      quantity:
+        hasQuantity && parseQuantity(row.quantityText, row.unit) === null
+          ? row.unit === 'pcs'
+            ? 'Enter a whole number of items'
+            : 'Enter a quantity, e.g. 500'
+          : undefined,
+    }
+    if (error.name || error.amount || error.quantity) result[row.id] = error
+  }
+  return result
+})
+
+const categoryTotalError = computed(() => overTotalError(categorySum.value, 'Category amounts'))
+const productTotalError = computed(() => overTotalError(productSum.value, 'Product prices'))
+
+const categoriesTabValid = computed(
+  () => !Object.keys(categoryErrors.value).length && !categoryTotalError.value,
+)
+const productsTabValid = computed(
+  () => !Object.keys(productErrors.value).length && !productTotalError.value,
+)
+
 /** Errors are only shown once the user has tried to save. */
 const shown = computed<FieldErrors>(() => (submitted.value ? errors.value : {}))
-const isValid = computed(() => Object.values(errors.value).every((e) => e === undefined))
+const isValid = computed(
+  () =>
+    Object.values(errors.value).every((e) => e === undefined) &&
+    categoriesTabValid.value &&
+    productsTabValid.value,
+)
+
+/** "€12.00 of €20.00 assigned · €8.00 left", for a tab's summary line. */
+function summary(assigned: number): string {
+  if (amount.value === null || amount.value === 0) return `${money(assigned)} assigned`
+  const left = amount.value - assigned
+  const rest = left >= 0 ? `${money(left)} left` : `${money(-left)} over`
+  return `${money(assigned)} of ${money(amount.value)} assigned · ${rest}`
+}
 
 async function submit() {
   submitted.value = true
   saveError.value = null
   if (!isValid.value || amount.value === null) {
+    const mainValid = Object.values(errors.value).every((e) => e === undefined)
+    if (mainValid) {
+      breakdownOpen.value = true
+      tab.value = categoriesTabValid.value ? 'products' : 'categories'
+    }
     await nextTick()
-    form.value?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
+    const target =
+      form.value?.querySelector<HTMLElement>('[aria-invalid="true"]') ?? panels[tab.value].value
+    target?.focus()
     return
   }
 
@@ -73,7 +335,9 @@ async function submit() {
     const fields = {
       amount: amount.value,
       shop: shop.value.trim(),
-      category: category.value.trim(),
+      categories: categories.value,
+      categoryAmounts: categoryAmounts.value,
+      products: products.value,
       date,
       time,
     }
@@ -102,14 +366,14 @@ async function submit() {
       :error="shown.shop"
     />
 
-    <AutocompleteInput
-      v-model="category"
-      label="Category"
+    <TagInput
+      v-model="categories"
+      label="Categories"
       icon="category"
       suggestion-icon="label"
-      placeholder="e.g. Groceries"
+      placeholder="e.g. Groceries, Household"
       :suggestions="store.categories"
-      :error="shown.category"
+      :error="shown.categories"
     />
 
     <AmountInput
@@ -118,6 +382,158 @@ async function submit() {
       :currency="currency"
       :error="shown.amount"
     />
+
+    <section class="breakdown" :class="{ open: breakdownOpen }">
+      <button
+        type="button"
+        class="breakdown-toggle"
+        :aria-expanded="breakdownOpen"
+        :aria-controls="`${breakdownId}-content`"
+        @click="breakdownOpen = !breakdownOpen"
+      >
+        <MaterialIcon name="receipt" />
+        <span class="breakdown-title">
+          Breakdown
+          <span class="breakdown-hint">Optional · split by category or list products</span>
+        </span>
+        <MaterialIcon name="expand_more" class="chevron" />
+      </button>
+
+      <div v-show="breakdownOpen" :id="`${breakdownId}-content`" class="breakdown-content">
+        <div class="tabs" role="tablist" aria-label="Breakdown" @keydown="onTabKeydown">
+          <button
+            v-for="t in tabs"
+            :id="tabId(t.id)"
+            ref="tabButtons"
+            :key="t.id"
+            type="button"
+            role="tab"
+            class="tab"
+            :class="{
+              invalid:
+                submitted && !(t.id === 'categories' ? categoriesTabValid : productsTabValid),
+            }"
+            :aria-selected="tab === t.id"
+            :aria-controls="panelId(t.id)"
+            :tabindex="tab === t.id ? 0 : -1"
+            @click="selectTab(t.id)"
+          >
+            <MaterialIcon :name="t.icon" />
+            {{ t.label }}
+          </button>
+        </div>
+
+        <div
+          v-show="tab === 'categories'"
+          :id="panelId('categories')"
+          ref="categoriesPanel"
+          role="tabpanel"
+          class="panel"
+          :aria-labelledby="tabId('categories')"
+          tabindex="0"
+        >
+          <p v-if="!categories.length" class="panel-empty">
+            Add categories above to split the total between them.
+          </p>
+          <template v-else>
+            <AmountInput
+              v-for="category in categories"
+              :key="key(category)"
+              :model-value="categoryAmountText[key(category)] ?? ''"
+              icon="label"
+              :label="category"
+              :currency="currency"
+              :placeholder="categoryPlaceholder(category)"
+              :hint="categoryHint(category)"
+              :error="submitted ? categoryErrors[key(category)] : undefined"
+              @update:model-value="categoryAmountText[key(category)] = $event"
+            />
+            <p
+              class="panel-summary"
+              :class="{ over: !!categoryTotalError }"
+              :role="submitted && categoryTotalError ? 'alert' : undefined"
+            >
+              {{ submitted && categoryTotalError ? categoryTotalError : summary(categorySum) }}
+            </p>
+          </template>
+        </div>
+
+        <div
+          v-show="tab === 'products'"
+          :id="panelId('products')"
+          ref="productsPanel"
+          role="tabpanel"
+          class="panel"
+          :aria-labelledby="tabId('products')"
+          tabindex="0"
+        >
+          <div v-for="row in productRows" :key="row.id" class="product-row">
+            <AutocompleteInput
+              v-model="row.name"
+              class="product-name"
+              label="Product"
+              icon="shopping_basket"
+              placeholder="e.g. Milk"
+              :suggestions="store.products"
+              :error="submitted ? productErrors[row.id]?.name : undefined"
+            />
+            <div class="field product-category">
+              <label :for="`${breakdownId}-category-${row.id}`" class="field-label">Category</label>
+              <div class="field-control">
+                <MaterialIcon name="label" class="field-leading" />
+                <select
+                  :id="`${breakdownId}-category-${row.id}`"
+                  :value="rowCategory(row) ?? ''"
+                  :disabled="!categories.length"
+                  @change="row.category = ($event.target as HTMLSelectElement).value"
+                >
+                  <option value="">
+                    {{ categories.length ? 'None' : 'Add categories above' }}
+                  </option>
+                  <option v-for="category in categories" :key="key(category)" :value="category">
+                    {{ category }}
+                  </option>
+                </select>
+              </div>
+            </div>
+            <QuantityInput
+              v-model="row.quantityText"
+              v-model:unit="row.unit"
+              class="product-quantity"
+              :error="submitted ? productErrors[row.id]?.quantity : undefined"
+            />
+            <AmountInput
+              v-model="row.amountText"
+              class="product-price"
+              :label="priceLabel(row)"
+              :hint="priceHint(row)"
+              :currency="currency"
+              :error="submitted ? productErrors[row.id]?.amount : undefined"
+            />
+            <button
+              type="button"
+              class="icon-button remove-product"
+              :aria-label="`Remove ${row.name.trim() || 'product'}`"
+              title="Remove"
+              @click="removeProduct(row.id)"
+            >
+              <MaterialIcon name="delete" />
+            </button>
+          </div>
+          <button type="button" class="button button-text add-product" @click="addProduct">
+            <MaterialIcon name="add" />
+            Add product
+          </button>
+          <p
+            class="panel-summary"
+            :class="{ over: !!productTotalError }"
+            :role="submitted && productTotalError ? 'alert' : undefined"
+          >
+            {{ submitted && productTotalError ? productTotalError : summary(productSum) }}
+          </p>
+        </div>
+      </div>
+    </section>
 
     <p v-if="saveError" class="banner banner-error" role="alert">
       <MaterialIcon name="error" />
@@ -141,6 +557,166 @@ async function submit() {
   gap: 1.25rem;
 }
 
+.breakdown {
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  overflow: hidden;
+}
+
+.breakdown-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  padding: 0.875rem 1rem;
+  border: none;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.breakdown-toggle:hover {
+  background: color-mix(in srgb, var(--on-surface) 5%, transparent);
+}
+
+.breakdown-toggle > .material-symbols-outlined {
+  color: var(--on-surface-variant);
+}
+
+.breakdown-title {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  font-weight: 500;
+}
+
+.breakdown-hint {
+  font-size: 0.8125rem;
+  font-weight: 400;
+  color: var(--on-surface-variant);
+}
+
+.chevron {
+  transition: transform 0.2s ease;
+}
+
+.open .chevron {
+  transform: rotate(180deg);
+}
+
+.breakdown-content {
+  border-top: 1px solid var(--outline-variant);
+}
+
+.tabs {
+  display: flex;
+  border-bottom: 1px solid var(--outline-variant);
+}
+
+.tab {
+  display: inline-flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 3rem;
+  border: none;
+  border-bottom: 3px solid transparent;
+  background: none;
+  color: var(--on-surface-variant);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.tab .material-symbols-outlined {
+  font-size: 1.25rem;
+}
+
+.tab:hover {
+  background: color-mix(in srgb, var(--on-surface) 5%, transparent);
+}
+
+.tab[aria-selected='true'] {
+  border-bottom-color: var(--primary);
+  color: var(--primary);
+}
+
+.tab.invalid {
+  color: var(--error);
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 1rem;
+}
+
+.panel:focus-visible {
+  outline-offset: -2px;
+}
+
+.panel-empty,
+.panel-summary {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--on-surface-variant);
+}
+
+.panel-summary {
+  font-variant-numeric: tabular-nums;
+}
+
+.panel-summary.over {
+  color: var(--error);
+}
+
+.product-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-areas:
+    'name category remove'
+    'quantity price .';
+  align-items: start;
+  gap: 0.5rem;
+}
+
+.product-row + .product-row {
+  padding-top: 1rem;
+  border-top: 1px solid var(--outline-variant);
+}
+
+.product-name {
+  grid-area: name;
+}
+
+.product-category {
+  grid-area: category;
+}
+
+.product-quantity {
+  grid-area: quantity;
+}
+
+.product-price {
+  grid-area: price;
+}
+
+.remove-product {
+  grid-area: remove;
+  /* line up with the inputs, below their labels */
+  margin-top: 2.1875rem;
+}
+
+.remove-product:hover {
+  color: var(--error);
+}
+
+.add-product {
+  align-self: flex-start;
+}
+
 .actions {
   display: flex;
   justify-content: flex-end;
@@ -155,6 +731,12 @@ async function submit() {
 @keyframes spin {
   to {
     transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chevron {
+    transition: none;
   }
 }
 </style>

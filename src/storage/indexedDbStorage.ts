@@ -2,7 +2,7 @@ import type { Expense, ExpenseStorage, ListOptions } from './types'
 import { sortByDateDesc } from './sort'
 
 const DB_NAME = 'expense-tracker'
-const DB_VERSION = 1
+const DB_VERSION = 2
 const STORE = 'expenses'
 
 function promisify<T>(request: IDBRequest<T>): Promise<T> {
@@ -15,12 +15,31 @@ function promisify<T>(request: IDBRequest<T>): Promise<T> {
 function openDatabase(name: string, factory: IDBFactory): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = factory.open(name, DB_VERSION)
-    request.onupgradeneeded = () => {
+    request.onupgradeneeded = (event) => {
       const db = request.result
       // Version 1: initial schema. Add `if (oldVersion < N)` blocks for later migrations.
       if (!db.objectStoreNames.contains(STORE)) {
         const store = db.createObjectStore(STORE, { keyPath: 'id' })
         store.createIndex('updatedAt', 'updatedAt')
+      }
+      // Version 2: single `category` became `categories` tags, plus optional breakdowns.
+      if (event.oldVersion >= 1 && event.oldVersion < 2) {
+        const cursorRequest = request.transaction!.objectStore(STORE).openCursor()
+        cursorRequest.onsuccess = () => {
+          const cursor = cursorRequest.result
+          if (!cursor) return
+          const { category, ...rest } = cursor.value as Omit<Expense, 'categories'> & {
+            category?: string
+          }
+          // updatedAt is left alone: this is a schema change, not a user edit.
+          cursor.update({
+            ...rest,
+            categories: category?.trim() ? [category.trim()] : [],
+            categoryAmounts: [],
+            products: [],
+          } satisfies Expense)
+          cursor.continue()
+        }
       }
     }
     request.onsuccess = () => {

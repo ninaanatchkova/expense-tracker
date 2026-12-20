@@ -2,6 +2,7 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { getExpenseStorage } from '@/storage'
 import type { Expense, ExpenseChanges, NewExpense } from '@/storage'
+import { isValidQuantity } from '@/utils/quantity'
 
 function assertValid(fields: ExpenseChanges): void {
   if (fields.amount !== undefined && !Number.isSafeInteger(fields.amount)) {
@@ -16,6 +17,62 @@ function assertValid(fields: ExpenseChanges): void {
   if (fields.currency !== undefined && !/^[A-Z]{3}$/.test(fields.currency)) {
     throw new Error('currency must be a 3-letter ISO 4217 code')
   }
+  if (fields.categories !== undefined && !fields.categories.some((c) => c.trim())) {
+    throw new Error('at least one category is required')
+  }
+  for (const line of [...(fields.categoryAmounts ?? []), ...(fields.products ?? [])]) {
+    if (!Number.isSafeInteger(line.amount) || line.amount < 0) {
+      throw new Error('breakdown amounts must be non-negative integer minor units (cents)')
+    }
+  }
+  for (const { quantity, unitPrice } of fields.products ?? []) {
+    if (quantity && !isValidQuantity(quantity)) {
+      throw new Error('product quantity must be positive, and a whole number of items')
+    }
+    if (unitPrice !== undefined && (!Number.isSafeInteger(unitPrice) || unitPrice < 0)) {
+      throw new Error('product unit price must be non-negative integer minor units (cents)')
+    }
+  }
+}
+
+/** Trim names, drop blanks and case-insensitive duplicates (first spelling wins). */
+function cleanCategories(categories: string[]): string[] {
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const raw of categories) {
+    const value = raw.trim()
+    const key = value.toLocaleLowerCase()
+    if (!value || seen.has(key)) continue
+    seen.add(key)
+    result.push(value)
+  }
+  return result
+}
+
+/** Normalise free-text fields so stored records are consistent. */
+function clean<T extends ExpenseChanges>(fields: T): T {
+  const result = { ...fields }
+  if (result.categories) result.categories = cleanCategories(result.categories)
+  if (result.categoryAmounts) {
+    // Keep only amounts for categories the expense actually has.
+    const keys = new Set((result.categories ?? []).map((c) => c.toLocaleLowerCase()))
+    result.categoryAmounts = result.categoryAmounts
+      .map((a) => ({ category: a.category.trim(), amount: a.amount }))
+      .filter((a) => !result.categories || keys.has(a.category.toLocaleLowerCase()))
+  }
+  if (result.products) {
+    // A product's category must be one of the expense's, spelt the same way.
+    const byKey = new Map((result.categories ?? []).map((c) => [c.toLocaleLowerCase(), c]))
+    result.products = result.products
+      .map(({ category, ...p }) => {
+        const match = result.categories
+          ? byKey.get(category?.trim().toLocaleLowerCase() ?? '')
+          : category
+        return { ...p, name: p.name.trim(), ...(match ? { category: match } : {}) }
+      })
+      .filter((p) => p.name)
+  }
+  return result
 }
 
 /**
@@ -54,7 +111,12 @@ export const useExpensesStore = defineStore('expenses', () => {
   const shops = computed(() => distinctByUsage(expenses.value.map((e) => e.shop)))
 
   /** Distinct categories, most used first. */
-  const categories = computed(() => distinctByUsage(expenses.value.map((e) => e.category)))
+  const categories = computed(() => distinctByUsage(expenses.value.flatMap((e) => e.categories)))
+
+  /** Distinct product names, most bought first. */
+  const products = computed(() =>
+    distinctByUsage(expenses.value.flatMap((e) => e.products.map((p) => p.name))),
+  )
 
   async function run<T>(action: () => Promise<T>): Promise<T> {
     try {
@@ -86,7 +148,9 @@ export const useExpensesStore = defineStore('expenses', () => {
         note: '',
         shop: '',
         time: '00:00',
-        ...input,
+        categoryAmounts: [],
+        products: [],
+        ...clean(input),
         createdAt: now,
         updatedAt: now,
         deletedAt: null,
@@ -103,7 +167,7 @@ export const useExpensesStore = defineStore('expenses', () => {
       const storage = getExpenseStorage()
       const existing = await storage.get(id)
       if (!existing) throw new Error(`Expense ${id} not found`)
-      const updated: Expense = { ...existing, ...changes, updatedAt: Date.now() }
+      const updated: Expense = { ...clean({ ...existing, ...changes }), updatedAt: Date.now() }
       await storage.put(updated)
       await reload()
       return updated
@@ -142,6 +206,7 @@ export const useExpensesStore = defineStore('expenses', () => {
     totals,
     shops,
     categories,
+    products,
     load,
     add,
     update,

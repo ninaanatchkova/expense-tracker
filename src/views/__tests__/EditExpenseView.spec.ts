@@ -17,7 +17,7 @@ describe('EditExpenseView', () => {
       amount: 999,
       currency: 'EUR',
       shop: 'Billa',
-      category: 'Groceries',
+      categories: ['Groceries'],
       date: '2026-12-19',
     })
     setActivePinia(createPinia()) // fresh store: the view must load it

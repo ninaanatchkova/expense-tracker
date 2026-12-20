@@ -12,7 +12,9 @@ function expense(overrides: Partial<Expense>): Expense {
     amount: 1000,
     currency: 'EUR',
     shop: 'Lidl',
-    category: 'Groceries',
+    categories: ['Groceries'],
+    categoryAmounts: [],
+    products: [],
     date: '2026-12-20',
     time: '12:00',
     note: '',
@@ -48,8 +50,8 @@ describe('DashboardView', () => {
     setExpenseStorage(
       createMemoryStorage([
         expense({ shop: 'Lidl', amount: 2340, time: '09:00' }),
-        expense({ shop: 'Cafe', category: 'Coffee', amount: 350, time: '16:30' }),
-        expense({ shop: 'Shell', category: 'Fuel', amount: 6000, date: '2026-11-30' }),
+        expense({ shop: 'Cafe', categories: ['Coffee'], amount: 350, time: '16:30' }),
+        expense({ shop: 'Shell', categories: ['Fuel'], amount: 6000, date: '2026-11-30' }),
       ]),
     )
     const wrapper = await mountView()
@@ -99,5 +101,55 @@ describe('DashboardView', () => {
     expect(wrapper.get('a[aria-label="Edit Lidl expense of €23.40"]').attributes('href')).toBe(
       `/expenses/${lidl.id}/edit`,
     )
+  })
+
+  it('shows the products of each expense, with quantities and prices', async () => {
+    setExpenseStorage(
+      createMemoryStorage([
+        expense({
+          shop: 'Lidl',
+          products: [
+            { name: 'Milk', amount: 199, quantity: { value: 1000, unit: 'ml' }, unitPrice: 199 },
+            { name: 'Bread', amount: 250 },
+          ],
+        }),
+        expense({ shop: 'Shell', time: '08:00' }),
+      ]),
+    )
+    const wrapper = await mountView()
+
+    const rows = wrapper.findAll('.expense')
+    expect(
+      rows[0]!.findAll('.product').map((p) => p.findAll('span').map((part) => part.text())),
+    ).toEqual([
+      ['Milk', '1,000 ml · €1.99 / l', '€1.99'],
+      ['Bread', '€2.50'],
+    ])
+    expect(rows[0]!.get('.products ul').attributes('aria-label')).toBe('Products bought at Lidl')
+    expect(rows[0]!.find('.products-toggle').exists()).toBe(false)
+    expect(rows[1]!.find('.products').exists()).toBe(false)
+  })
+
+  it('collapses long product lists behind a toggle', async () => {
+    const products = ['Eggs', 'Flour', 'Sugar', 'Butter', 'Salt'].map((name) => ({
+      name,
+      amount: 100,
+    }))
+    setExpenseStorage(createMemoryStorage([expense({ products })]))
+    const wrapper = await mountView()
+    const names = () => wrapper.findAll('.product-name').map((p) => p.text())
+
+    expect(names()).toEqual(['Eggs', 'Flour', 'Sugar'])
+    const toggle = wrapper.get('.products-toggle')
+    expect(toggle.text()).toContain('Show 2 more')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+
+    await toggle.trigger('click')
+    expect(names()).toEqual(['Eggs', 'Flour', 'Sugar', 'Butter', 'Salt'])
+    expect(toggle.text()).toContain('Show less')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+
+    await toggle.trigger('click')
+    expect(names()).toHaveLength(3)
   })
 })

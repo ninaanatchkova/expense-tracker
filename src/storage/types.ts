@@ -1,3 +1,35 @@
+/** Part of an expense's total attributed to one of its categories. */
+export interface CategoryAmount {
+  category: string
+  /** Integer minor units */
+  amount: number
+}
+
+/** Unit of a product quantity: millilitres, grams or a count of items. */
+export type QuantityUnit = 'ml' | 'g' | 'pcs'
+
+export interface Quantity {
+  /** Positive; a whole number for 'pcs' */
+  value: number
+  unit: QuantityUnit
+}
+
+/** A product bought as part of an expense, with the price paid for it. */
+export interface ProductLine {
+  name: string
+  /** Total paid for this line, integer minor units (for items: unit price × count). */
+  amount: number
+  /** How much was bought, when known. */
+  quantity?: Quantity
+  /**
+   * Price per item, per kilogram (unit 'g') or per litre (unit 'ml'), in
+   * integer minor units, rounded. Present whenever `quantity` is.
+   */
+  unitPrice?: number
+  /** One of the expense's `categories`, when the product is assigned to one. */
+  category?: string
+}
+
 /**
  * An expense as stored. Amounts are integer minor units (cents) to avoid
  * floating-point rounding errors.
@@ -10,7 +42,12 @@ export interface Expense {
   currency: string
   /** Where the money was spent, e.g. "Lidl" */
   shop: string
-  category: string
+  /** Tags describing the expense, e.g. ["Groceries", "Household"]. At least one. */
+  categories: string[]
+  /** Optional split of the total across `categories`; may cover only part of it. */
+  categoryAmounts: CategoryAmount[]
+  /** Optional itemised products; may cover only part of the total. */
+  products: ProductLine[]
   /** Calendar date of the expense, YYYY-MM-DD (local wall clock) */
   date: string
   /** Time of day of the expense, HH:mm (local wall clock) */
@@ -28,8 +65,8 @@ export interface Expense {
 }
 
 /** Fields the caller supplies when creating an expense. */
-export type NewExpense = Pick<Expense, 'amount' | 'currency' | 'category' | 'date'> &
-  Partial<Pick<Expense, 'note' | 'shop' | 'time'>>
+export type NewExpense = Pick<Expense, 'amount' | 'currency' | 'categories' | 'date'> &
+  Partial<Pick<Expense, 'note' | 'shop' | 'time' | 'categoryAmounts' | 'products'>>
 
 /** Fields the caller may change on an existing expense. */
 export type ExpenseChanges = Partial<NewExpense>

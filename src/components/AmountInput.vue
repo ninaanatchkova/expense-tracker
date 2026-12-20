@@ -4,18 +4,29 @@ import MaterialIcon from './MaterialIcon.vue'
 import { currencySymbol, minorDigits } from '@/utils/money'
 
 /** Text entry for a money amount. v-model is the raw text; parse with parseAmount. */
-const props = withDefaults(defineProps<{ label?: string; currency: string; error?: string }>(), {
-  label: 'Amount',
-  error: undefined,
-})
+const props = withDefaults(
+  defineProps<{
+    label?: string
+    currency: string
+    error?: string
+    icon?: string
+    /** Helper text shown under the field while there is no error. */
+    hint?: string
+    /** Overrides the default "0.00" placeholder, e.g. to show a value used when blank. */
+    placeholder?: string
+  }>(),
+  { label: 'Amount', error: undefined, icon: 'payments', hint: undefined, placeholder: undefined },
+)
 const model = defineModel<string>({ required: true })
 
 const id = useId()
 const errorId = `${id}-error`
+const hintId = `${id}-hint`
 const input = ref<HTMLInputElement>()
 
 const symbol = computed(() => currencySymbol(props.currency))
 const placeholder = computed(() => {
+  if (props.placeholder !== undefined) return props.placeholder
   const digits = minorDigits(props.currency)
   return digits > 0 ? `0.${'0'.repeat(digits)}` : '0'
 })
@@ -27,7 +38,7 @@ defineExpose({ focus: () => input.value?.focus() })
   <div class="field" :class="{ invalid: !!error }">
     <label :for="id" class="field-label">{{ label }}</label>
     <div class="field-control">
-      <MaterialIcon name="payments" class="field-leading" />
+      <MaterialIcon :name="icon" class="field-leading" />
       <input
         :id="id"
         ref="input"
@@ -38,7 +49,7 @@ defineExpose({ focus: () => input.value?.focus() })
         autocomplete="off"
         :placeholder="placeholder"
         :aria-invalid="!!error"
-        :aria-describedby="error ? errorId : undefined"
+        :aria-describedby="error ? errorId : hint ? hintId : undefined"
       />
       <span class="currency" :title="currency">{{ symbol }}</span>
     </div>
@@ -46,6 +57,7 @@ defineExpose({ focus: () => input.value?.focus() })
       <MaterialIcon name="error" />
       {{ error }}
     </p>
+    <p v-else-if="hint" :id="hintId" class="field-hint" aria-live="polite">{{ hint }}</p>
   </div>
 </template>
 

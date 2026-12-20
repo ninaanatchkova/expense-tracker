@@ -10,7 +10,9 @@ function expense(overrides: Partial<Expense> = {}): Expense {
     amount: 1250,
     currency: 'EUR',
     shop: 'Corner Shop',
-    category: 'food',
+    categories: ['food'],
+    categoryAmounts: [],
+    products: [],
     date: '2026-12-01',
     time: '12:00',
     note: '',
@@ -93,5 +95,30 @@ describe('IndexedDB storage persistence', () => {
     const e = expense()
     await createIndexedDbStorage({ factory }).put(e)
     expect(await createIndexedDbStorage({ factory }).get(e.id)).toEqual(e)
+  })
+})
+
+describe('IndexedDB storage migration', () => {
+  it('turns a version 1 category into a categories list', async () => {
+    const factory = new IDBFactory()
+    await new Promise<void>((resolve, reject) => {
+      const request = factory.open('expense-tracker', 1)
+      request.onupgradeneeded = () => {
+        const store = request.result.createObjectStore('expenses', { keyPath: 'id' })
+        store.createIndex('updatedAt', 'updatedAt')
+        const { categories: _c, categoryAmounts: _a, products: _p, ...v1 } = expense({ id: 'a' })
+        store.put({ ...v1, category: 'food' })
+        store.put({ ...v1, id: 'b', category: '' })
+      }
+      request.onsuccess = () => {
+        request.result.close()
+        resolve()
+      }
+      request.onerror = () => reject(request.error)
+    })
+
+    const storage = createIndexedDbStorage({ factory })
+    expect(await storage.get('a')).toEqual(expense({ id: 'a', categories: ['food'] }))
+    expect((await storage.get('b'))?.categories).toEqual([])
   })
 })

@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, reactive } from 'vue'
 import { RouterLink } from 'vue-router'
 import MaterialIcon from './MaterialIcon.vue'
 import type { Expense } from '@/storage'
 import { formatDayHeading, formatTime } from '@/utils/datetime'
 import { formatAmount } from '@/utils/money'
+import { formatQuantity } from '@/utils/quantity'
+import { formatUnitPrice } from '@/utils/products'
+import type { ProductLine } from '@/storage'
 
 /** Expenses grouped by day. Expects them already sorted newest first. */
 const props = defineProps<{ expenses: Expense[] }>()
@@ -32,6 +35,31 @@ function describe(expense: Expense): string {
   return `${expense.shop || 'unknown shop'} expense of ${formatAmount(expense.amount, expense.currency)}`
 }
 
+/** E.g. "3 items · €1.20 / item" or "500 gr · €3.98 / kg". */
+function describeQuantity(product: ProductLine, currency: string): string {
+  const { quantity, unitPrice } = product
+  if (!quantity) return ''
+  const amount = formatQuantity(quantity)
+  return unitPrice === undefined
+    ? amount
+    : `${amount} · ${formatUnitPrice(unitPrice, quantity.unit, currency)}`
+}
+
+/** Products shown before "Show more". */
+const PRODUCT_PREVIEW = 3
+
+/** Ids of expenses whose full product list is shown. */
+const expanded = reactive(new Set<string>())
+
+function visibleProducts(expense: Expense) {
+  return expanded.has(expense.id) ? expense.products : expense.products.slice(0, PRODUCT_PREVIEW)
+}
+
+function toggleProducts(id: string) {
+  if (expanded.has(id)) expanded.delete(id)
+  else expanded.add(id)
+}
+
 function formatTotals(totals: Record<string, number>): string {
   return Object.entries(totals)
     .map(([currency, amount]) => formatAmount(amount, currency))
@@ -46,7 +74,7 @@ function formatTotals(totals: Record<string, number>): string {
         <h3>{{ formatDayHeading(day.date) }}</h3>
         <span class="day-total">{{ formatTotals(day.totals) }}</span>
       </header>
-      <ul>
+      <ul class="day-list">
         <li v-for="expense in day.expenses" :key="expense.id" class="expense">
           <span class="avatar">
             <MaterialIcon name="receipt_long" />
@@ -54,7 +82,9 @@ function formatTotals(totals: Record<string, number>): string {
           <div class="details">
             <span class="shop">{{ expense.shop || 'Unknown shop' }}</span>
             <span class="meta">
-              <span class="chip">{{ expense.category }}</span>
+              <span v-for="category in expense.categories" :key="category" class="chip">{{
+                category
+              }}</span>
               <time :datetime="`${expense.date}T${expense.time}`">{{
                 formatTime(expense.date, expense.time)
               }}</time>
@@ -80,6 +110,41 @@ function formatTotals(totals: Record<string, number>): string {
               <MaterialIcon name="delete" />
             </button>
           </span>
+          <div v-if="expense.products.length" class="products">
+            <ul
+              :id="`products-${expense.id}`"
+              :aria-label="`Products bought at ${expense.shop || 'unknown shop'}`"
+            >
+              <li
+                v-for="(product, index) in visibleProducts(expense)"
+                :key="`${index}-${product.name}`"
+                class="product"
+              >
+                <span class="product-name">{{ product.name }}</span>
+                <span v-if="product.quantity" class="product-quantity">{{
+                  describeQuantity(product, expense.currency)
+                }}</span>
+                <span class="product-price">{{
+                  formatAmount(product.amount, expense.currency)
+                }}</span>
+              </li>
+            </ul>
+            <button
+              v-if="expense.products.length > PRODUCT_PREVIEW"
+              type="button"
+              class="products-toggle"
+              :aria-expanded="expanded.has(expense.id)"
+              :aria-controls="`products-${expense.id}`"
+              @click="toggleProducts(expense.id)"
+            >
+              <MaterialIcon :name="expanded.has(expense.id) ? 'expand_less' : 'expand_more'" />
+              {{
+                expanded.has(expense.id)
+                  ? 'Show less'
+                  : `Show ${expense.products.length - PRODUCT_PREVIEW} more`
+              }}
+            </button>
+          </div>
         </li>
       </ul>
     </section>
@@ -114,7 +179,7 @@ function formatTotals(totals: Record<string, number>): string {
   font-variant-numeric: tabular-nums;
 }
 
-ul {
+.day-list {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -125,9 +190,10 @@ ul {
 }
 
 .expense {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: 1rem;
+  column-gap: 1rem;
   padding: 0.75rem 0.5rem 0.75rem 1rem;
 }
 
@@ -182,7 +248,9 @@ ul {
 
 .meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  row-gap: 0.25rem;
   gap: 0.5rem;
   font-size: 0.8125rem;
   color: var(--on-surface-variant);
@@ -201,5 +269,70 @@ ul {
   flex: none;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+.products {
+  /* under the details, with prices lined up with the expense amount */
+  grid-column: 2 / 4;
+  margin-top: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px dashed var(--outline-variant);
+  font-size: 0.8125rem;
+}
+
+.products ul {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.product {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.product-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.product-quantity {
+  flex: none;
+  color: var(--on-surface-variant);
+}
+
+.product-price {
+  flex: none;
+  margin-left: auto;
+  padding-left: 0.5rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.products-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.125rem;
+  margin: 0.25rem 0 0 -0.25rem;
+  padding: 0.125rem 0.5rem 0.125rem 0.25rem;
+  border: none;
+  border-radius: 999px;
+  background: none;
+  color: var(--primary);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.products-toggle:hover {
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
+}
+
+.products-toggle .material-symbols-outlined {
+  font-size: 1.125rem;
 }
 </style>

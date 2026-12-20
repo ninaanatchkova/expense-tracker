@@ -218,6 +218,31 @@ input {
   outline: none;
 }
 
+.field-control select {
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+  padding: 0 0.75rem;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  outline: none;
+  cursor: pointer;
+}
+
+.field-control select option {
+  background: var(--surface-raised);
+  color: var(--on-surface);
+}
+
+.field-hint {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--on-surface-variant);
+  font-variant-numeric: tabular-nums;
+}
+
 .field-leading {
   margin-left: 0.75rem;
   margin-right: -0.25rem;
