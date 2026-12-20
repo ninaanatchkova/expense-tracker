@@ -9,8 +9,10 @@ function expense(overrides: Partial<Expense> = {}): Expense {
     id: crypto.randomUUID(),
     amount: 1250,
     currency: 'EUR',
+    shop: 'Corner Shop',
     category: 'food',
     date: '2026-12-01',
+    time: '12:00',
     note: '',
     createdAt: 1000,
     updatedAt: 1000,
@@ -51,6 +53,13 @@ describe.each(backends)('%s storage', (_name, create) => {
     const d = expense({ date: '2026-12-01', createdAt: 2 })
     for (const e of [a, b, c, d]) await storage.put(e)
     expect((await storage.list()).map((e) => e.id)).toEqual([b.id, d.id, c.id, a.id])
+  })
+
+  it('orders expenses on the same date by time of day', async () => {
+    const morning = expense({ time: '08:15', createdAt: 2 })
+    const evening = expense({ time: '19:40', createdAt: 1 })
+    for (const e of [morning, evening]) await storage.put(e)
+    expect((await storage.list()).map((e) => e.id)).toEqual([evening.id, morning.id])
   })
 
   it('remove leaves a tombstone hidden from list and get', async () => {

@@ -8,9 +8,13 @@ export interface Expense {
   amount: number
   /** ISO 4217 code, e.g. "EUR" */
   currency: string
+  /** Where the money was spent, e.g. "Lidl" */
+  shop: string
   category: string
-  /** Calendar date of the expense, YYYY-MM-DD */
+  /** Calendar date of the expense, YYYY-MM-DD (local wall clock) */
   date: string
+  /** Time of day of the expense, HH:mm (local wall clock) */
+  time: string
   note: string
   /** Epoch milliseconds */
   createdAt: number
@@ -25,7 +29,7 @@ export interface Expense {
 
 /** Fields the caller supplies when creating an expense. */
 export type NewExpense = Pick<Expense, 'amount' | 'currency' | 'category' | 'date'> &
-  Partial<Pick<Expense, 'note'>>
+  Partial<Pick<Expense, 'note' | 'shop' | 'time'>>
 
 /** Fields the caller may change on an existing expense. */
 export type ExpenseChanges = Partial<NewExpense>

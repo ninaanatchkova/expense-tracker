@@ -22,6 +22,8 @@ describe('expenses store', () => {
       date: '2026-12-20',
     })
     expect(added.note).toBe('')
+    expect(added.shop).toBe('')
+    expect(added.time).toBe('00:00')
     expect(added.deletedAt).toBeNull()
     expect(store.expenses).toEqual([added])
     expect(await storage.get(added.id)).toEqual(added)
@@ -71,6 +73,25 @@ describe('expenses store', () => {
     expect(store.expenses).toEqual([])
   })
 
+  it('restores a removed expense', async () => {
+    const store = useExpensesStore()
+    const added = await store.add({
+      amount: 100,
+      currency: 'EUR',
+      category: 'x',
+      date: '2026-12-20',
+    })
+    await store.remove(added.id)
+    const [tombstone] = await storage.list({ includeDeleted: true })
+    await new Promise((r) => setTimeout(r, 2))
+
+    const restored = await store.restore(added.id)
+    expect(restored.deletedAt).toBeNull()
+    expect(restored.updatedAt).toBeGreaterThan(tombstone!.updatedAt)
+    expect(store.expenses).toEqual([restored])
+    await expect(store.restore('missing')).rejects.toThrow(/not found/)
+  })
+
   it('totals per currency', async () => {
     const store = useExpensesStore()
     await store.add({ amount: 100, currency: 'EUR', category: 'x', date: '2026-12-20' })
@@ -88,7 +109,21 @@ describe('expenses store', () => {
     await expect(
       store.add({ amount: 1, currency: 'EUR', category: 'x', date: '20/12/2026' }),
     ).rejects.toThrow(/YYYY-MM-DD/)
+    await expect(
+      store.add({ amount: 1, currency: 'EUR', category: 'x', date: '2026-12-20', time: '24:00' }),
+    ).rejects.toThrow(/HH:mm/)
     await expect(store.update('missing', { amount: 1 })).rejects.toThrow(/not found/)
     expect(store.expenses).toEqual([])
+  })
+
+  it('suggests shops and categories, most used first, case-insensitively unique', async () => {
+    const store = useExpensesStore()
+    const base = { currency: 'EUR', date: '2026-12-20', amount: 100 }
+    await store.add({ ...base, shop: 'Lidl', category: 'groceries', time: '09:00' })
+    await store.add({ ...base, shop: 'Cafe Nero', category: 'coffee', time: '10:00' })
+    await store.add({ ...base, shop: 'lidl', category: 'Groceries', time: '11:00' })
+    await store.add({ ...base, shop: '  ', category: 'fuel', time: '12:00' })
+    expect(store.shops).toEqual(['lidl', 'Cafe Nero'])
+    expect(store.categories).toEqual(['Groceries', 'fuel', 'coffee'])
   })
 })
