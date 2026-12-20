@@ -9,10 +9,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `npm run type-check`: type-check only
 - `npm run lint`: oxlint, then ESLint. **Both run with `--fix` and change files.**
 - `npm run format`: Prettier on `src/`
-- `npm run test:unit`: Vitest in watch mode. For a single run: `npx vitest run`. For one file: `npx vitest run src/stores/__tests__/expenses.spec.ts`. For one test: add `-t "test name"`.
-- `npm run test:e2e`: Playwright against Chromium, Firefox and WebKit. It starts the dev server itself, or reuses one that is already running. Locally it runs headed. To narrow it: `-- --project=chromium`, or pass a file such as `e2e/vue.spec.ts`. On first use, run `npx playwright install`.
 
-Unit tests live in `__tests__/` folders next to the code (`*.spec.ts`) and run in jsdom. E2E tests are in `e2e/`.
+**No tests for now.** Unit and E2E tests were removed on purpose while the core features are built. Don't add tests when building features; they'll be added once the core functionality is set. The Vitest and Playwright setups (`vitest.config.ts`, `tsconfig.vitest.json`, `playwright.config.ts`) are kept for when they come back.
 
 ## Architecture
 
@@ -20,7 +18,7 @@ Vue 3 (`<script setup>` + TypeScript), Pinia, and vue-router. The `@/` alias poi
 
 Data flows in one direction: **views/components → `useExpensesStore` (`src/stores/expenses.ts`) → `ExpenseStorage` interface (`src/storage/types.ts`)**. Components never talk to storage directly.
 
-- **Storage is pluggable.** `getExpenseStorage()` (`src/storage/index.ts`) returns IndexedDB when it is available, and in-memory storage otherwise. `setExpenseStorage()` swaps the backend. Tests install `createMemoryStorage()` with it, and a future sync backend would use it too. Any new persistence method must be added to the interface *and* to both `indexedDbStorage.ts` and `memoryStorage.ts`.
+- **Storage is pluggable.** `getExpenseStorage()` (`src/storage/index.ts`) returns IndexedDB when it is available, and in-memory storage otherwise. `setExpenseStorage()` swaps the backend. A future sync backend would use it too. Any new persistence method must be added to the interface *and* to both `indexedDbStorage.ts` and `memoryStorage.ts`.
 - **IndexedDB schema migrations** are in `openDatabase` in `indexedDbStorage.ts`. To change the schema, bump `DB_VERSION` and add an `if (event.oldVersion < N)` block. Migrations must not bump `updatedAt`.
 - **Sync-ready records.** Deletes are soft: `deletedAt` is set and the record is kept as a tombstone. `updatedAt` is bumped on every user change, including delete and restore (undo). `changedSince()` exists for a future sync backend (e.g. CloudKit). Keep these rules intact.
 - **Money is integer minor units (cents) everywhere.** Never use floats. `src/utils/money.ts` parses user input with `parseAmount` and formats it with `formatAmount`. The number of fraction digits depends on the currency (`minorDigits`).
