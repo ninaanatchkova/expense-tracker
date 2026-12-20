@@ -8,6 +8,7 @@ const links = [
   { name: 'dashboard', label: 'Expenses', icon: 'receipt_long' },
   { name: 'categories', label: 'Categories', icon: 'donut_small' },
   { name: 'products', label: 'Products', icon: 'shopping_basket' },
+  { name: 'payment-methods', label: 'Paid with', icon: 'account_balance_wallet' },
 ]
 </script>
 
@@ -32,6 +33,7 @@ const links = [
 <style scoped>
 .app-nav {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.25rem;
   padding-top: 0.75rem;
 }

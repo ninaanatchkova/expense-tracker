@@ -7,6 +7,7 @@ import { formatDayHeading, formatTime } from '@/utils/datetime'
 import { formatAmount } from '@/utils/money'
 import { formatQuantity } from '@/utils/quantity'
 import { formatUnitPrice } from '@/utils/products'
+import { paymentMethodInfo } from '@/utils/paymentMethods'
 import type { ProductLine } from '@/storage'
 
 /** Expenses grouped by day. Expects them already sorted newest first. */
@@ -76,12 +77,20 @@ function formatTotals(totals: Record<string, number>): string {
       </header>
       <ul class="day-list">
         <li v-for="expense in day.expenses" :key="expense.id" class="expense">
-          <span class="avatar">
+          <span class="avatar" :data-method="expense.paymentMethod">
             <MaterialIcon name="receipt_long" />
           </span>
           <div class="details">
             <span class="shop">{{ expense.shop || 'Unknown shop' }}</span>
             <span class="meta">
+              <span
+                v-if="paymentMethodInfo(expense.paymentMethod)"
+                class="chip method"
+                :data-method="expense.paymentMethod"
+              >
+                <MaterialIcon :name="paymentMethodInfo(expense.paymentMethod)!.icon" />
+                {{ paymentMethodInfo(expense.paymentMethod)!.label }}
+              </span>
               <span v-for="category in expense.categories" :key="category" class="chip">{{
                 category
               }}</span>
@@ -231,6 +240,11 @@ function formatTotals(totals: Record<string, number>): string {
   color: var(--on-primary-container);
 }
 
+.avatar[data-method] {
+  background: var(--pay-container);
+  color: var(--on-pay-container);
+}
+
 .details {
   display: flex;
   flex-direction: column;
@@ -263,6 +277,20 @@ function formatTotals(totals: Record<string, number>): string {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.chip.method {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding-left: 0.375rem;
+  background: var(--pay-container);
+  color: var(--on-pay-container);
+  font-weight: 500;
+}
+
+.chip.method .material-symbols-outlined {
+  font-size: 0.9375rem;
 }
 
 .amount {

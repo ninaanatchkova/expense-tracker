@@ -24,6 +24,17 @@
 
   --shadow-2: 0 2px 6px rgb(0 0 0 / 0.12), 0 1px 2px rgb(0 0 0 / 0.16);
   --shadow-3: 0 4px 12px rgb(0 0 0 / 0.16), 0 1px 3px rgb(0 0 0 / 0.2);
+
+  /* Payment methods: a strong colour (bars, accents) and a container pair (chips) */
+  --pay-card: #6750a4;
+  --pay-card-container: #e9ddff;
+  --on-pay-card-container: #22005d;
+  --pay-cash: #386a20;
+  --pay-cash-container: #c4efab;
+  --on-pay-cash-container: #082100;
+  --pay-revolut: #9c4400;
+  --pay-revolut-container: #ffdbc9;
+  --on-pay-revolut-container: #331100;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -45,7 +56,38 @@
     --inverse-surface: #e1e2e8;
     --inverse-on-surface: #2e3135;
     --inverse-primary: #33618d;
+    --pay-card: #cfbcff;
+    --pay-card-container: #4f378a;
+    --on-pay-card-container: #e9ddff;
+    --pay-cash: #a9d291;
+    --pay-cash-container: #205107;
+    --on-pay-cash-container: #c4efab;
+    --pay-revolut: #ffb68e;
+    --pay-revolut-container: #773300;
+    --on-pay-revolut-container: #ffdbc9;
   }
+}
+
+/* Colour of a payment method; set data-method="card|cash|revolut" */
+[data-method] {
+  --pay: var(--outline);
+  --pay-container: var(--surface-variant);
+  --on-pay-container: var(--on-surface-variant);
+}
+[data-method='card'] {
+  --pay: var(--pay-card);
+  --pay-container: var(--pay-card-container);
+  --on-pay-container: var(--on-pay-card-container);
+}
+[data-method='cash'] {
+  --pay: var(--pay-cash);
+  --pay-container: var(--pay-cash-container);
+  --on-pay-container: var(--on-pay-cash-container);
+}
+[data-method='revolut'] {
+  --pay: var(--pay-revolut);
+  --pay-container: var(--pay-revolut-container);
+  --on-pay-container: var(--on-pay-revolut-container);
 }
 
 *,

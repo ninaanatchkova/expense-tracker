@@ -30,6 +30,9 @@ export interface ProductLine {
   category?: string
 }
 
+/** How an expense was paid. */
+export type PaymentMethod = 'card' | 'cash' | 'revolut'
+
 /**
  * An expense as stored. Amounts are integer minor units (cents) to avoid
  * floating-point rounding errors.
@@ -53,6 +56,8 @@ export interface Expense {
   /** Time of day of the expense, HH:mm (local wall clock) */
   time: string
   note: string
+  /** How it was paid; absent on expenses logged before this was recorded. */
+  paymentMethod?: PaymentMethod
   /** Epoch milliseconds */
   createdAt: number
   /** Epoch milliseconds; bumped on every change, including deletion */
@@ -66,7 +71,9 @@ export interface Expense {
 
 /** Fields the caller supplies when creating an expense. */
 export type NewExpense = Pick<Expense, 'amount' | 'currency' | 'categories' | 'date'> &
-  Partial<Pick<Expense, 'note' | 'shop' | 'time' | 'categoryAmounts' | 'products'>>
+  Partial<
+    Pick<Expense, 'note' | 'shop' | 'time' | 'categoryAmounts' | 'products' | 'paymentMethod'>
+  >
 
 /** Fields the caller may change on an existing expense. */
 export type ExpenseChanges = Partial<NewExpense>

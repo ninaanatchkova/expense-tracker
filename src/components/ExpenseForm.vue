@@ -8,10 +8,11 @@ import TagInput from './TagInput.vue'
 import TimestampField from './TimestampField.vue'
 import { useExpensesStore } from '@/stores/expenses'
 import { PRICE_BASIS, unitPriceOf } from '@/storage'
-import type { CategoryAmount, Expense, ProductLine, QuantityUnit } from '@/storage'
+import type { CategoryAmount, Expense, PaymentMethod, ProductLine, QuantityUnit } from '@/storage'
 import { amountToInput, DEFAULT_CURRENCY, formatAmount, parseAmount } from '@/utils/money'
 import { splitLocalDateTime, toLocalDateTime } from '@/utils/datetime'
 import { formatUnitPrice, priceFields, priceFromRecord, priceInput } from '@/utils/products'
+import { DEFAULT_PAYMENT_METHOD, PAYMENT_METHODS } from '@/utils/paymentMethods'
 import { DEFAULT_QUANTITY_UNIT, formatQuantity, parseQuantity } from '@/utils/quantity'
 
 /**
@@ -34,6 +35,11 @@ const timestamp = ref<string | null>(original ? `${original.date}T${original.tim
 const shop = ref(original?.shop ?? '')
 const categories = ref<string[]>([...(original?.categories ?? [])])
 const amountText = ref(original ? amountToInput(original.amount, original.currency) : '')
+/** Empty only when editing an expense logged before payment methods were recorded. */
+const paymentMethod = ref<PaymentMethod | ''>(
+  original ? (original.paymentMethod ?? '') : DEFAULT_PAYMENT_METHOD,
+)
+const paymentMethodId = useId()
 
 /* Optional breakdown */
 
@@ -443,6 +449,7 @@ async function submit() {
       products: products.value,
       date,
       time,
+      ...(paymentMethod.value ? { paymentMethod: paymentMethod.value } : {}),
     }
     const expense = original
       ? await store.update(original.id, fields)
@@ -485,6 +492,19 @@ async function submit() {
       :currency="currency"
       :error="shown.amount"
     />
+
+    <div class="field">
+      <label :for="paymentMethodId" class="field-label">Paid with</label>
+      <div class="field-control">
+        <MaterialIcon name="payments" class="field-leading" />
+        <select :id="paymentMethodId" v-model="paymentMethod">
+          <option v-if="!paymentMethod" value="" disabled>Not recorded</option>
+          <option v-for="method in PAYMENT_METHODS" :key="method.value" :value="method.value">
+            {{ method.label }}
+          </option>
+        </select>
+      </div>
+    </div>
 
     <section class="breakdown" :class="{ open: breakdownOpen }">
       <button

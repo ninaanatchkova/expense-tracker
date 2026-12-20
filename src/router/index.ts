@@ -28,6 +28,12 @@ const router = createRouter({
       component: () => import('@/views/CategoriesView.vue'),
       meta: { nav: true },
     },
+    {
+      path: '/payment-methods',
+      name: 'payment-methods',
+      component: () => import('@/views/PaymentMethodsView.vue'),
+      meta: { nav: true },
+    },
   ],
 })
 

@@ -10,6 +10,7 @@ import type {
   ProductLine,
   ProductPrices,
 } from '@/storage'
+import { isPaymentMethod } from '@/utils/paymentMethods'
 import { isValidQuantity } from '@/utils/quantity'
 
 function assertValid(fields: ExpenseChanges): void {
@@ -27,6 +28,9 @@ function assertValid(fields: ExpenseChanges): void {
   }
   if (fields.categories !== undefined && !fields.categories.some((c) => c.trim())) {
     throw new Error('at least one category is required')
+  }
+  if (fields.paymentMethod !== undefined && !isPaymentMethod(fields.paymentMethod)) {
+    throw new Error('payment method must be one of: card, cash, revolut')
   }
   for (const line of [...(fields.categoryAmounts ?? []), ...(fields.products ?? [])]) {
     if (!Number.isSafeInteger(line.amount) || line.amount < 0) {
