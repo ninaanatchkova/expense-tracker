@@ -54,6 +54,14 @@ function formatTotals(totals: Record<string, number>): string[] {
   <div class="page">
     <header class="top-bar">
       <h1>Expenses</h1>
+      <RouterLink
+        :to="{ name: 'products' }"
+        class="icon-button top-bar-action"
+        aria-label="Products and prices"
+        title="Products and prices"
+      >
+        <MaterialIcon name="shopping_basket" />
+      </RouterLink>
     </header>
 
     <p v-if="store.error" class="banner banner-error" role="alert">
@@ -112,6 +120,10 @@ function formatTotals(totals: Record<string, number>): string[] {
 </template>
 
 <style scoped>
+.top-bar-action {
+  margin-left: auto;
+}
+
 .page {
   padding-bottom: 6rem; /* room for the floating button */
 }
