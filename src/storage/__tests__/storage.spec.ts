@@ -1,0 +1,88 @@
+import { describe, it, expect, beforeEach } from 'vitest'
+import 'fake-indexeddb/auto' // installs IndexedDB globals (IDBKeyRange etc.) missing from jsdom
+import { IDBFactory } from 'fake-indexeddb'
+import { createIndexedDbStorage, createMemoryStorage } from '@/storage'
+import type { Expense, ExpenseStorage } from '@/storage'
+
+function expense(overrides: Partial<Expense> = {}): Expense {
+  return {
+    id: crypto.randomUUID(),
+    amount: 1250,
+    currency: 'EUR',
+    category: 'food',
+    date: '2026-12-01',
+    note: '',
+    createdAt: 1000,
+    updatedAt: 1000,
+    deletedAt: null,
+    ...overrides,
+  }
+}
+
+const backends: [string, () => ExpenseStorage][] = [
+  ['IndexedDB', () => createIndexedDbStorage({ factory: new IDBFactory() })],
+  ['memory', () => createMemoryStorage()],
+]
+
+describe.each(backends)('%s storage', (_name, create) => {
+  let storage: ExpenseStorage
+  beforeEach(() => {
+    storage = create()
+  })
+
+  it('puts and gets a record', async () => {
+    const e = expense()
+    await storage.put(e)
+    expect(await storage.get(e.id)).toEqual(e)
+    expect(await storage.get('missing')).toBeUndefined()
+  })
+
+  it('replaces a record with the same id', async () => {
+    const e = expense()
+    await storage.put(e)
+    await storage.put({ ...e, amount: 99 })
+    expect(await storage.list()).toEqual([{ ...e, amount: 99 }])
+  })
+
+  it('lists newest date first, then newest created', async () => {
+    const a = expense({ date: '2026-11-30' })
+    const b = expense({ date: '2026-12-02' })
+    const c = expense({ date: '2026-12-01', createdAt: 1 })
+    const d = expense({ date: '2026-12-01', createdAt: 2 })
+    for (const e of [a, b, c, d]) await storage.put(e)
+    expect((await storage.list()).map((e) => e.id)).toEqual([b.id, d.id, c.id, a.id])
+  })
+
+  it('remove leaves a tombstone hidden from list and get', async () => {
+    const e = expense()
+    await storage.put(e)
+    await storage.remove(e.id)
+    expect(await storage.get(e.id)).toBeUndefined()
+    expect(await storage.list()).toEqual([])
+    const [tombstone] = await storage.list({ includeDeleted: true })
+    expect(tombstone?.deletedAt).toBeTypeOf('number')
+    expect(tombstone?.updatedAt).toBeGreaterThan(e.updatedAt)
+  })
+
+  it('remove is a no-op for missing records', async () => {
+    await expect(storage.remove('missing')).resolves.toBeUndefined()
+  })
+
+  it('changedSince returns records updated after the given time, including tombstones', async () => {
+    const old = expense({ updatedAt: 100 })
+    const fresh = expense({ updatedAt: 200 })
+    const deleted = expense({ updatedAt: 300, deletedAt: 300 })
+    for (const e of [old, fresh, deleted]) await storage.put(e)
+    const ids = (await storage.changedSince(100)).map((e) => e.id).sort()
+    expect(ids).toEqual([fresh.id, deleted.id].sort())
+  })
+})
+
+describe('IndexedDB storage persistence', () => {
+  it('keeps data across separate connections to the same database', async () => {
+    const factory = new IDBFactory()
+    const e = expense()
+    await createIndexedDbStorage({ factory }).put(e)
+    expect(await createIndexedDbStorage({ factory }).get(e.id)).toEqual(e)
+  })
+})
